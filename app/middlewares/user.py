@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from aiogram import BaseMiddleware
-from aiogram.types import TelegramObject
+from aiogram.types import TelegramObject, Update
 
 from app.database.db import Database
 from app.services.users import ensure_user
@@ -16,8 +16,25 @@ class UserMiddleware(BaseMiddleware):
         self._owner_id = owner_id
 
     async def __call__(self, handler, event: TelegramObject, data: dict) -> object:
-        telegram_user = getattr(event, "from_user", None)
-        logger.warning(f"[UserMiddleware] from_user={telegram_user}, event_type={type(event).__name__}")
+        # Extract from_user from different event types
+        telegram_user = None
+        
+        # Direct attribute (Message, CallbackQuery, etc.)
+        if hasattr(event, "from_user"):
+            telegram_user = event.from_user
+        
+        # Nested in Update object
+        elif isinstance(event, Update):
+            if event.message and event.message.from_user:
+                telegram_user = event.message.from_user
+            elif event.callback_query and event.callback_query.from_user:
+                telegram_user = event.callback_query.from_user
+            elif event.inline_query and event.inline_query.from_user:
+                telegram_user = event.inline_query.from_user
+            elif event.chosen_inline_result and event.chosen_inline_result.from_user:
+                telegram_user = event.chosen_inline_result.from_user
+        
+        logger.warning(f"[UserMiddleware] event_type={type(event).__name__}, from_user={telegram_user}")
         
         try:
             if telegram_user is not None:
@@ -35,7 +52,7 @@ class UserMiddleware(BaseMiddleware):
                     
                     data["db_user"] = db_user
             else:
-                logger.warning(f"[UserMiddleware] No from_user in event type {type(event).__name__}")
+                logger.warning(f"[UserMiddleware] No from_user found in {type(event).__name__}")
                 data["db_user"] = None
         except Exception as e:
             logger.error(f"[UserMiddleware] Exception: {type(e).__name__}: {e}", exc_info=True)
