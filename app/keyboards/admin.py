@@ -21,7 +21,7 @@ def user_actions(user_id: int) -> InlineKeyboardMarkup:
                 text="✅ Approved", callback_data=f"user:{user_id}:approve"
             ),
             InlineKeyboardButton(
-                text="⭐ Premium", callback_data=f"user:{user_id}:premium"
+                text="💬 Написать в ЛС", callback_data=f"user:{user_id}:premium"
             ),
         ],
         [
@@ -50,7 +50,7 @@ def request_actions(request_id: int) -> InlineKeyboardMarkup:
                 text="✅ Approved", callback_data=f"req:{request_id}:approve"
             ),
             InlineKeyboardButton(
-                text="⭐ Premium", callback_data=f"req:{request_id}:premium"
+                text="💬 Написать в ЛС", callback_data=f"req:{request_id}:premium"
             ),
         ],
         [
