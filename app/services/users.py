@@ -19,76 +19,61 @@ async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
         
         # Determine role
         role = Role.OWNER.value if user_id == owner_id else Role.GUEST.value
-        logger.warning(f"[ensure_user] START: user_id={user_id}, owner_id={owner_id}, role={role}")
 
         # Try to fetch existing user
         row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
-        logger.warning(f"[ensure_user] Initial SELECT returned: {row}")
         
         if row is None:
             # New user - insert
-            logger.warning(f"[ensure_user] NEW USER: inserting {user_id} with role {role}")
-            try:
-                await db.execute(
-                    """
-                    INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    user_id,
-                    user.username,
-                    user.first_name,
-                    user.last_name,
-                    role,
-                    now,
-                    now,
-                )
-                logger.warning(f"[ensure_user] INSERT completed for {user_id}")
-            except Exception as e:
-                logger.error(f"[ensure_user] INSERT FAILED for {user_id}: {e}", exc_info=True)
-                raise
+            logger.info(f"New user {user_id} registered with role {role}")
+            await db.execute(
+                """
+                INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                user_id,
+                user.username,
+                user.first_name,
+                user.last_name,
+                role,
+                now,
+                now,
+            )
         else:
             # Existing user - update
             current_role = row["role"]
-            logger.warning(f"[ensure_user] EXISTING USER {user_id}: current_role={current_role}")
             # If this is the owner, ensure they have owner role
             if user_id == owner_id and current_role != Role.OWNER.value:
-                logger.warning(f"[ensure_user] OWNER UPGRADE: {user_id} from {current_role} to {Role.OWNER.value}")
+                logger.info(f"Upgrading user {user_id} to owner role")
                 current_role = Role.OWNER.value
             
-            try:
-                await db.execute(
-                    """
-                    UPDATE users
-                    SET username = ?, first_name = ?, last_name = ?, role = ?, last_active_at = ?
-                    WHERE id = ?
-                    """,
-                    user.username,
-                    user.first_name,
-                    user.last_name,
-                    current_role,
-                    now,
-                    user_id,
-                )
-                logger.warning(f"[ensure_user] UPDATE completed for {user_id}")
-            except Exception as e:
-                logger.error(f"[ensure_user] UPDATE FAILED for {user_id}: {e}", exc_info=True)
-                raise
+            await db.execute(
+                """
+                UPDATE users
+                SET username = ?, first_name = ?, last_name = ?, role = ?, last_active_at = ?
+                WHERE id = ?
+                """,
+                user.username,
+                user.first_name,
+                user.last_name,
+                current_role,
+                now,
+                user_id,
+            )
 
-        # Fetch the user record (with small delay to ensure write is visible)
+        # Fetch the user record
         await asyncio.sleep(0.01)
         row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
-        logger.warning(f"[ensure_user] Final SELECT result: {row}")
         
         if row is None:
-            logger.error(f"[ensure_user] CRITICAL: User {user_id} not found after insert/update!")
+            logger.error(f"User {user_id} not found after insert/update!")
             return {}
         
         result = dict(row)
-        logger.warning(f"[ensure_user] SUCCESS: returning {result}")
         return result
         
     except Exception as e:
-        logger.error(f"[ensure_user] EXCEPTION for user {user.id}: {type(e).__name__}: {e}", exc_info=True)
+        logger.error(f"ensure_user failed for user {user.id}: {type(e).__name__}: {e}", exc_info=True)
         return {}
 
 

@@ -34,8 +34,6 @@ class UserMiddleware(BaseMiddleware):
             elif event.chosen_inline_result and event.chosen_inline_result.from_user:
                 telegram_user = event.chosen_inline_result.from_user
         
-        logger.warning(f"[UserMiddleware] event_type={type(event).__name__}, from_user={telegram_user}")
-        
         try:
             if telegram_user is not None:
                 db: Database = data.get("db")
@@ -43,20 +41,16 @@ class UserMiddleware(BaseMiddleware):
                     logger.error("[UserMiddleware] db is None - DbMiddleware failed to inject")
                     data["db_user"] = None
                 else:
-                    logger.warning(f"[UserMiddleware] Calling ensure_user for user {telegram_user.id}")
                     db_user = await ensure_user(db, telegram_user, self._owner_id)
-                    logger.warning(f"[UserMiddleware] ensure_user returned: {db_user}")
                     
                     if not db_user or not db_user.get("id"):
                         logger.error(f"[UserMiddleware] ensure_user returned invalid result: {db_user}")
                     
                     data["db_user"] = db_user
             else:
-                logger.warning(f"[UserMiddleware] No from_user found in {type(event).__name__}")
                 data["db_user"] = None
         except Exception as e:
             logger.error(f"[UserMiddleware] Exception: {type(e).__name__}: {e}", exc_info=True)
             data["db_user"] = None
         
-        logger.warning(f"[UserMiddleware] Setting db_user to: {data.get('db_user')}")
         return await handler(event, data)
