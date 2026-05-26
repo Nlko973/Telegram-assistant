@@ -19,14 +19,15 @@ async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
         
         # Determine role
         role = Role.OWNER.value if user_id == owner_id else Role.GUEST.value
-        logger.debug(f"ensure_user: user_id={user_id}, owner_id={owner_id}, role={role}")
+        logger.warning(f"[ensure_user] START: user_id={user_id}, owner_id={owner_id}, role={role}")
 
         # Try to fetch existing user
         row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+        logger.warning(f"[ensure_user] Initial SELECT returned: {row}")
         
         if row is None:
             # New user - insert
-            logger.info(f"New user {user_id}: inserting with role {role}")
+            logger.warning(f"[ensure_user] NEW USER: inserting {user_id} with role {role}")
             try:
                 await db.execute(
                     """
@@ -41,19 +42,19 @@ async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
                     now,
                     now,
                 )
-                logger.debug(f"Inserted user {user_id}")
+                logger.warning(f"[ensure_user] INSERT completed for {user_id}")
             except Exception as e:
-                logger.error(f"Failed to insert user {user_id}: {e}", exc_info=True)
+                logger.error(f"[ensure_user] INSERT FAILED for {user_id}: {e}", exc_info=True)
                 raise
         else:
             # Existing user - update
             current_role = row["role"]
+            logger.warning(f"[ensure_user] EXISTING USER {user_id}: current_role={current_role}")
             # If this is the owner, ensure they have owner role
             if user_id == owner_id and current_role != Role.OWNER.value:
-                logger.info(f"User {user_id} is owner: upgrading role from {current_role} to {Role.OWNER.value}")
+                logger.warning(f"[ensure_user] OWNER UPGRADE: {user_id} from {current_role} to {Role.OWNER.value}")
                 current_role = Role.OWNER.value
             
-            logger.debug(f"Updating user {user_id} with role {current_role}")
             try:
                 await db.execute(
                     """
@@ -68,25 +69,26 @@ async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
                     now,
                     user_id,
                 )
-                logger.debug(f"Updated user {user_id}")
+                logger.warning(f"[ensure_user] UPDATE completed for {user_id}")
             except Exception as e:
-                logger.error(f"Failed to update user {user_id}: {e}", exc_info=True)
+                logger.error(f"[ensure_user] UPDATE FAILED for {user_id}: {e}", exc_info=True)
                 raise
 
         # Fetch the user record (with small delay to ensure write is visible)
         await asyncio.sleep(0.01)
         row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+        logger.warning(f"[ensure_user] Final SELECT result: {row}")
         
         if row is None:
-            logger.error(f"User {user_id} not found after insert/update!")
+            logger.error(f"[ensure_user] CRITICAL: User {user_id} not found after insert/update!")
             return {}
         
         result = dict(row)
-        logger.info(f"ensure_user success for {user_id}: {result}")
+        logger.warning(f"[ensure_user] SUCCESS: returning {result}")
         return result
         
     except Exception as e:
-        logger.error(f"ensure_user failed for user {user.id}: {e}", exc_info=True)
+        logger.error(f"[ensure_user] EXCEPTION for user {user.id}: {type(e).__name__}: {e}", exc_info=True)
         return {}
 
 
