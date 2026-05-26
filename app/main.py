@@ -19,6 +19,7 @@ from app.middlewares.antispam import RateLimitMiddleware
 from app.middlewares.ban import BanMiddleware
 from app.middlewares.db import DbMiddleware
 from app.middlewares.user import UserMiddleware
+from app.web.admin import create_admin_app
 
 
 async def _start_polling(bot: Bot, dp: Dispatcher, config: Config) -> None:
@@ -59,6 +60,22 @@ async def _start_webhook(bot: Bot, dp: Dispatcher, config: Config) -> None:
         await asyncio.sleep(3600)
 
 
+async def _start_admin_server(db: Database, config: Config) -> web.AppRunner:
+    admin_app = create_admin_app(db, config)
+    runner = web.AppRunner(admin_app)
+    await runner.setup()
+    site = web.TCPSite(
+        runner, host=config.web_admin_host, port=config.web_admin_port
+    )
+    await site.start()
+    logging.getLogger(__name__).info(
+        "Admin web started on %s:%s",
+        config.web_admin_host,
+        config.web_admin_port,
+    )
+    return runner
+
+
 async def main() -> None:
     config = load_config()
     setup_logging(config.log_level)
@@ -94,12 +111,16 @@ async def main() -> None:
     dp.include_router(relay.router)
     dp.include_router(admin.router)
 
+    admin_runner: web.AppRunner | None = None
     try:
+        admin_runner = await _start_admin_server(db, config)
         if config.webhook_url:
             await _start_webhook(bot, dp, config)
         else:
             await _start_polling(bot, dp, config)
     finally:
+        if admin_runner:
+            await admin_runner.cleanup()
         await db.close()
 
 
