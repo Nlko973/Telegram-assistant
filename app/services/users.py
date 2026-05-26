@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from aiogram.types import User
+
+from app.database.db import Database
+from app.permissions.definitions import Role
+from app.utils.time import utcnow_iso
+
+
+async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
+    now = utcnow_iso()
+    row = await db.fetchone("SELECT * FROM users WHERE id = ?", user.id)
+    role = Role.OWNER.value if user.id == owner_id else Role.GUEST.value
+
+    if row is None:
+        await db.execute(
+            """
+            INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            user.id,
+            user.username,
+            user.first_name,
+            user.last_name,
+            role,
+            now,
+            now,
+        )
+    else:
+        current_role = row["role"]
+        if user.id == owner_id and current_role != Role.OWNER.value:
+            current_role = Role.OWNER.value
+        await db.execute(
+            """
+            UPDATE users
+            SET username = ?, first_name = ?, last_name = ?, role = ?, last_active_at = ?
+            WHERE id = ?
+            """,
+            user.username,
+            user.first_name,
+            user.last_name,
+            current_role,
+            now,
+            user.id,
+        )
+
+    row = await db.fetchone("SELECT * FROM users WHERE id = ?", user.id)
+    return dict(row) if row else {}
+
+
+async def get_user(db: Database, user_id: int) -> dict | None:
+    row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+    return dict(row) if row else None
+
+
+async def set_role(db: Database, user_id: int, role: Role) -> None:
+    await db.execute(
+        "UPDATE users SET role = ? WHERE id = ?", role.value, user_id
+    )
+
+
+async def increment_message_count(db: Database, user_id: int) -> None:
+    await db.execute(
+        "UPDATE users SET message_count = message_count + 1 WHERE id = ?", user_id
+    )
+
+
+async def increment_guest_messages(db: Database, user_id: int) -> None:
+    await db.execute(
+        """
+        UPDATE users
+        SET guest_messages_sent = guest_messages_sent + 1
+        WHERE id = ?
+        """,
+        user_id,
+    )
+
+
+async def reset_guest_messages(db: Database, user_id: int) -> None:
+    await db.execute(
+        "UPDATE users SET guest_messages_sent = 0 WHERE id = ?", user_id
+    )
+
+
+async def is_banned(db: Database, user_id: int) -> bool:
+    row = await db.fetchone("SELECT 1 FROM bans WHERE user_id = ?", user_id)
+    return row is not None
+
+
+async def ban_user(db: Database, user_id: int, actor_id: int, reason: str | None) -> None:
+    await db.execute(
+        """
+        INSERT INTO bans (user_id, reason, banned_at, banned_by)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            reason = excluded.reason,
+            banned_at = excluded.banned_at,
+            banned_by = excluded.banned_by
+        """,
+        user_id,
+        reason,
+        utcnow_iso(),
+        actor_id,
+    )
+    await set_role(db, user_id, Role.BLOCKED)
+
+
+async def unban_user(db: Database, user_id: int) -> None:
+    await db.execute("DELETE FROM bans WHERE user_id = ?", user_id)
+
+
+async def update_last_active(db: Database, user_id: int) -> None:
+    await db.execute(
+        "UPDATE users SET last_active_at = ? WHERE id = ?",
+        utcnow_iso(),
+        user_id,
+    )
