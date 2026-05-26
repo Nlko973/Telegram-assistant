@@ -82,6 +82,51 @@ async def get_user(db: Database, user_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+async def list_users(
+    db: Database, limit: int = 50, search: str | None = None
+) -> list[dict]:
+    if search:
+        rows = await db.fetchall(
+            """
+            SELECT *
+            FROM users
+            WHERE CAST(id AS TEXT) LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?
+            ORDER BY last_active_at DESC
+            LIMIT ?
+            """,
+            f"%{search}%",
+            f"%{search}%",
+            f"%{search}%",
+            f"%{search}%",
+            limit,
+        )
+    else:
+        rows = await db.fetchall(
+            """
+            SELECT *
+            FROM users
+            ORDER BY last_active_at DESC
+            LIMIT ?
+            """,
+            limit,
+        )
+    return [dict(row) for row in rows]
+
+
+async def list_bans(db: Database, limit: int = 50) -> list[dict]:
+    rows = await db.fetchall(
+        """
+        SELECT b.*, u.username, u.first_name, u.last_name
+        FROM bans b
+        JOIN users u ON u.id = b.user_id
+        ORDER BY b.banned_at DESC
+        LIMIT ?
+        """,
+        limit,
+    )
+    return [dict(row) for row in rows]
+
+
 async def set_role(db: Database, user_id: int, role: Role) -> None:
     await db.execute(
         "UPDATE users SET role = ? WHERE id = ?", role.value, user_id

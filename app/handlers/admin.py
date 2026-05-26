@@ -38,8 +38,16 @@ from app.states.admin import AdminStates
 router = Router()
 
 
-def _is_owner(db_user: dict) -> bool:
-    return Role(db_user["role"]) == Role.OWNER
+def _is_owner(db_user: dict | None) -> bool:
+    if not db_user:
+        return False
+    role = db_user.get("role")
+    if not role:
+        return False
+    try:
+        return Role(role) == Role.OWNER
+    except ValueError:
+        return False
 
 
 @router.message(Command("admin"))

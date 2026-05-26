@@ -14,7 +14,9 @@ def main_menu(role: Role, permissions: set[Permission]) -> ReplyKeyboardMarkup:
         buttons.append([KeyboardButton(text="🎵 Музыка")])
     buttons.append([KeyboardButton(text="🧾 Разделы")])
 
-    if role == Role.GUEST:
+    if role == Role.OWNER:
+        pass
+    elif role == Role.GUEST:
         buttons.append([KeyboardButton(text="📝 Заявка")])
         buttons.append([KeyboardButton(text="✉️ Написать владельцу")])
         buttons.append([KeyboardButton(text="🔓 Открыть ЛС")])

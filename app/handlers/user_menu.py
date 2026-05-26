@@ -4,18 +4,33 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from app.keyboards.admin import request_actions
 from app.keyboards.user import main_menu, sections_keyboard
 from app.permissions.definitions import Permission, Role
 from app.relay.relay import relay_user_message
-from app.services import content
 from app.services.permissions import resolve_permissions, user_has_permission
-from app.services.requests import create_request
+from app.services.requests import create_request, get_pending_request_for_user
 from app.services.sections import get_section, list_sections
+from app.services.settings import get_setting
 from app.services.users import get_user
 from app.states.user import UserStates
 
 
 router = Router()
+
+REQUEST_TYPE_LABELS = {
+    "access": "заявка",
+    "premium": "premium доступ",
+    "open_dm": "открыть ЛС",
+}
+
+
+def _pending_request_text(pending: dict) -> str:
+    label = REQUEST_TYPE_LABELS.get(pending.get("request_type"), "заявка")
+    return (
+        f"У вас уже есть активная заявка #{pending['id']} ({label}). "
+        "Дождитесь рассмотрения."
+    )
 
 
 @router.message(F.text == "ℹ️ Информация")
@@ -23,9 +38,11 @@ async def handle_info(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_INFO in permissions:
-        await message.answer(content.FULL_INFO)
+        text = await get_setting(db, "full_info")
+        await message.answer(text or "")
     elif Permission.CAN_VIEW_BASIC_INFO in permissions:
-        await message.answer(content.BASIC_INFO)
+        text = await get_setting(db, "basic_info")
+        await message.answer(text or "")
     else:
         await message.answer("Информация недоступна для вашей роли.")
 
@@ -35,9 +52,11 @@ async def handle_contacts(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_CONTACTS in permissions:
-        await message.answer(content.FULL_CONTACTS)
+        text = await get_setting(db, "full_contacts")
+        await message.answer(text or "")
     elif Permission.CAN_VIEW_BASIC_CONTACTS in permissions:
-        await message.answer(content.BASIC_CONTACTS)
+        text = await get_setting(db, "basic_contacts")
+        await message.answer(text or "")
     else:
         await message.answer("Контакты недоступны для вашей роли.")
 
@@ -47,7 +66,8 @@ async def handle_music(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_MUSIC in permissions:
-        await message.answer(content.MUSIC_INFO)
+        text = await get_setting(db, "music_info")
+        await message.answer(text or "")
     else:
         await message.answer("Музыка недоступна для вашей роли.")
 
@@ -86,21 +106,37 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
 
 
 @router.message(F.text == "📝 Заявка")
-async def handle_request(message: Message, state: FSMContext) -> None:
+async def handle_request(message: Message, state: FSMContext, db_user: dict, db) -> None:
+    pending = await get_pending_request_for_user(db, db_user["id"])
+    if pending:
+        await message.answer(_pending_request_text(pending))
+        return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="access")
     await message.answer("Опишите вашу заявку и цель обращения одним сообщением.")
 
 
 @router.message(F.text == "⭐ Premium доступ")
-async def handle_premium_request(message: Message, state: FSMContext) -> None:
+async def handle_premium_request(
+    message: Message, state: FSMContext, db_user: dict, db
+) -> None:
+    pending = await get_pending_request_for_user(db, db_user["id"])
+    if pending:
+        await message.answer(_pending_request_text(pending))
+        return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="premium")
     await message.answer("Кратко опишите, зачем вам Premium-доступ.")
 
 
 @router.message(F.text == "🔓 Открыть ЛС")
-async def handle_open_dm_request(message: Message, state: FSMContext) -> None:
+async def handle_open_dm_request(
+    message: Message, state: FSMContext, db_user: dict, db
+) -> None:
+    pending = await get_pending_request_for_user(db, db_user["id"])
+    if pending:
+        await message.answer(_pending_request_text(pending))
+        return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="open_dm")
     await message.answer("Укажите причину запроса открытия ЛС владельца.")
@@ -115,6 +151,11 @@ async def handle_request_text(
     if not message.text:
         await message.answer("Нужен текст заявки.")
         return
+    pending = await get_pending_request_for_user(db, db_user["id"])
+    if pending:
+        await state.clear()
+        await message.answer(_pending_request_text(pending))
+        return
     request_id = await create_request(db, db_user["id"], request_type, message.text)
     await state.clear()
     await message.answer("Заявка отправлена. Ожидайте ответа владельца.")
@@ -124,6 +165,7 @@ async def handle_request_text(
         f"Пользователь: {db_user['id']}\n"
         f"Тип: {request_type}\n"
         f"Сообщение: {message.text}",
+        reply_markup=request_actions(request_id),
     )
 
 
@@ -167,7 +209,8 @@ async def handle_user_message(
         return
 
     if role == Role.GUEST and user["guest_messages_sent"] >= 3:
-        await message.answer(content.GUEST_LIMIT_REACHED)
+        text = await get_setting(db, "guest_limit_reached")
+        await message.answer(text or "")
         await state.clear()
         return
 

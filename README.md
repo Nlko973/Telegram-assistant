@@ -84,6 +84,24 @@ sudo systemctl status niko-gate
    ```
 3. Перезапустите сервис.
 
+## Web admin (по IP)
+
+Веб-интерфейс запускается по IP на отдельном порту:
+
+```env
+WEB_ADMIN_HOST=0.0.0.0
+WEB_ADMIN_PORT=8081
+WEB_ADMIN_USER=admin
+WEB_ADMIN_PASS=change_me
+WEB_ADMIN_MAX_ATTEMPTS=5
+WEB_ADMIN_BLOCK_SECONDS=900
+WEB_ADMIN_SESSION_TTL=43200
+```
+
+Откройте `http://<IP_СЕРВЕРА>:8081/admin/`.
+
+Вход защищен логином/паролем. После 5 неверных попыток IP блокируется на 15 минут (параметры настраиваются переменными окружения).
+
 ## Запуск через Docker (опционально)
 
 ```bash
