@@ -70,20 +70,39 @@ async def handle_example(message: Message, db_user: dict | None = None, db=None)
     # Continue with normal handler logic
 ```
 
-## Testing Required
+## Updated Fix - Detailed Logging Added
 
-After deploying to server:
-1. Start bot with `/start` command
-2. Verify user is registered in database
-3. Test each menu option to ensure `db_user` is properly injected
-4. Test callback queries (button clicks)
-5. Test admin commands (`/admin`, `/history`, etc.)
-6. Monitor logs for any remaining context injection errors
+After user reported that `/start` still returned "User context not available", we realized the issue might be:
+- `ensure_user()` returning empty dict
+- Database connection issue
+- Data dict not being passed properly
 
-## Files Modified
+**Added detailed logging to `app/middlewares/user.py`:**
+- Logs when middleware is called with event type and from_user
+- Logs if db is None (DbMiddleware failed to inject)
+- Logs what `ensure_user()` returns
+- Logs all errors with full tracebacks
+
+**Check server logs with:**
+```bash
+tail -f logs/bot.log | grep -E "UserMiddleware|ensure_user|Error"
+```
+
+## Debug Steps
+
+1. Redeploy with updated middleware
+2. Send `/start` command
+3. Check logs for:
+   - `UserMiddleware called. from_user: ...` - should show user object
+   - `ensure_user returned:` - should show user dict with 'id', 'role' keys
+   - Any error messages with full traceback
+4. If `ensure_user returned empty dict`, database insert/select is failing
+5. If `db is None`, DbMiddleware is not being called correctly
+
+## Files Modified (Updated)
 - `app/main.py` - Bot initialization with DefaultBotProperties
-- `app/middlewares/user.py` - Middleware fix to always set db_user
-- `app/handlers/start.py` - Handler signature update
-- `app/handlers/user_menu.py` - Handler signature updates
-- `app/handlers/relay.py` - Handler signature update
-- `app/handlers/admin.py` - Handler signature updates
+- `app/middlewares/user.py` - Middleware fix with detailed logging
+- `app/handlers/start.py` - Restored to require db_user (no defaults)
+- `app/handlers/user_menu.py` - Restored to require db_user
+- `app/handlers/relay.py` - Restored to require db_user
+- `app/handlers/admin.py` - Restored to require db_user

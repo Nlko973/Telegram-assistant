@@ -19,9 +19,7 @@ router = Router()
 
 
 @router.message(F.text == "ℹ️ Информация")
-async def handle_info(message: Message, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_info(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_INFO in permissions:
@@ -33,9 +31,7 @@ async def handle_info(message: Message, db_user: dict | None = None, db=None) ->
 
 
 @router.message(F.text == "📇 Контакты")
-async def handle_contacts(message: Message, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_contacts(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_CONTACTS in permissions:
@@ -47,9 +43,7 @@ async def handle_contacts(message: Message, db_user: dict | None = None, db=None
 
 
 @router.message(F.text == "🎵 Музыка")
-async def handle_music(message: Message, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_music(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_MUSIC in permissions:
@@ -59,9 +53,7 @@ async def handle_music(message: Message, db_user: dict | None = None, db=None) -
 
 
 @router.message(F.text == "🧾 Разделы")
-async def handle_sections(message: Message, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_sections(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     sections = await list_sections(db)
@@ -76,9 +68,7 @@ async def handle_sections(message: Message, db_user: dict | None = None, db=None
 
 
 @router.callback_query(F.data.startswith("u_section:"))
-async def handle_section_open(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await callback.answer("❌ Ошибка: контекст пользователя недоступен.", show_alert=True)
+async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> None:
     _, section_id = callback.data.split(":")
     section = await get_section(db, int(section_id))
     if not section or not section["is_active"]:
@@ -118,10 +108,8 @@ async def handle_open_dm_request(message: Message, state: FSMContext) -> None:
 
 @router.message(UserStates.waiting_request_text)
 async def handle_request_text(
-    message: Message, state: FSMContext, db_user: dict | None = None, db=None, bot=None, config=None
+    message: Message, state: FSMContext, db_user: dict, db, bot, config
 ) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
     data = await state.get_data()
     request_type = data.get("request_type", "access")
     if not message.text:
@@ -140,9 +128,7 @@ async def handle_request_text(
 
 
 @router.message(F.text == "✉️ Написать владельцу")
-async def handle_write_owner(message: Message, state: FSMContext, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_write_owner(message: Message, state: FSMContext, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     can_write = await user_has_permission(
         db, db_user["id"], role, Permission.CAN_WRITE_MESSAGES
@@ -159,13 +145,11 @@ async def handle_write_owner(message: Message, state: FSMContext, db_user: dict 
 async def handle_user_message(
     message: Message,
     state: FSMContext,
-    bot=None,
-    db_user: dict | None = None,
-    db=None,
-    config=None,
+    bot,
+    db_user: dict,
+    db,
+    config,
 ) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
     user = await get_user(db, db_user["id"])
     if not user:
         await message.answer("Не удалось определить пользователя.")
@@ -205,9 +189,7 @@ async def handle_user_message(
 
 
 @router.message()
-async def handle_fallback(message: Message, db_user: dict | None = None, db=None) -> None:
-    if db_user is None:
-        return await message.answer("❌ Ошибка: контекст пользователя недоступен.")
+async def handle_fallback(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     if role == Role.OWNER:
         return

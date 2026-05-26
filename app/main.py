@@ -63,9 +63,16 @@ async def main() -> None:
     config = load_config()
     setup_logging(config.log_level)
 
-    data_dir = Path(config.database_path).parent
-    data_dir.mkdir(parents=True, exist_ok=True)
-    Path("logs").mkdir(parents=True, exist_ok=True)
+    # Ensure all required directories exist
+    required_dirs = [
+        Path(config.database_path).parent,  # data/
+        Path("logs"),
+        Path("other"),
+    ]
+    for directory in required_dirs:
+        directory.mkdir(parents=True, exist_ok=True)
+        logger = logging.getLogger(__name__)
+        logger.debug(f"Ensured directory exists: {directory.absolute()}")
 
     bot = Bot(
         token=config.bot_token,
