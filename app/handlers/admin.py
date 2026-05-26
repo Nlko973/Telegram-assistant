@@ -43,16 +43,16 @@ def _is_owner(db_user: dict) -> bool:
 
 
 @router.message(Command("admin"))
-async def handle_admin(message: Message, db_user: dict) -> None:
-    if not _is_owner(db_user):
+async def handle_admin(message: Message, db_user: dict | None = None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
     await message.answer("Панель владельца:", reply_markup=admin_menu())
 
 
 @router.message(Command("history"))
-async def handle_history(message: Message, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_history(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
 
@@ -81,8 +81,8 @@ async def handle_history(message: Message, db_user: dict, db) -> None:
 
 
 @router.message(Command("search"))
-async def handle_search(message: Message, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_search(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
 
@@ -104,8 +104,8 @@ async def handle_search(message: Message, db_user: dict, db) -> None:
 
 
 @router.message(Command("dialogs"))
-async def handle_dialogs(message: Message, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_dialogs(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
 
@@ -126,8 +126,8 @@ async def handle_dialogs(message: Message, db_user: dict, db) -> None:
 
 
 @router.message(Command("archive"))
-async def handle_archive(message: Message, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_archive(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
     parts = (message.text or "").split()
@@ -145,9 +145,10 @@ async def handle_archive(message: Message, db_user: dict, db) -> None:
 
 
 @router.message(Command("unarchive"))
-async def handle_unarchive(message: Message, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_unarchive(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
+        return
         return
     parts = (message.text or "").split()
     if len(parts) < 2:
@@ -164,8 +165,8 @@ async def handle_unarchive(message: Message, db_user: dict, db) -> None:
 
 
 @router.message(Command("export"))
-async def handle_export(message: Message, db_user: dict, db, bot) -> None:
-    if not _is_owner(db_user):
+async def handle_export(message: Message, db_user: dict | None = None, db=None, bot=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
     parts = (message.text or "").split()
@@ -192,8 +193,8 @@ async def handle_export(message: Message, db_user: dict, db, bot) -> None:
 
 
 @router.callback_query(F.data == "admin:back")
-async def handle_admin_back(callback: CallbackQuery, db_user: dict) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_back(callback: CallbackQuery, db_user: dict | None = None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     await callback.message.answer("Панель владельца:", reply_markup=admin_menu())
@@ -201,8 +202,8 @@ async def handle_admin_back(callback: CallbackQuery, db_user: dict) -> None:
 
 
 @router.callback_query(F.data == "admin:users")
-async def handle_admin_users(callback: CallbackQuery, state: FSMContext, db_user: dict) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_users(callback: CallbackQuery, state: FSMContext, db_user: dict | None = None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     await state.set_state(AdminStates.waiting_user_id)
@@ -211,8 +212,8 @@ async def handle_admin_users(callback: CallbackQuery, state: FSMContext, db_user
 
 
 @router.message(AdminStates.waiting_user_id)
-async def handle_admin_user_id(message: Message, state: FSMContext, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_user_id(message: Message, state: FSMContext, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
 
@@ -244,9 +245,9 @@ async def handle_admin_user_id(message: Message, state: FSMContext, db_user: dic
 
 @router.callback_query(F.data.startswith("user:"))
 async def handle_user_action(
-    callback: CallbackQuery, state: FSMContext, db_user: dict, db, bot
+    callback: CallbackQuery, state: FSMContext, db_user: dict | None = None, db=None, bot=None
 ) -> None:
-    if not _is_owner(db_user):
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
 
@@ -289,8 +290,8 @@ async def handle_user_action(
 
 
 @router.callback_query(F.data == "admin:requests")
-async def handle_admin_requests(callback: CallbackQuery, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_requests(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
 
@@ -313,9 +314,9 @@ async def handle_admin_requests(callback: CallbackQuery, db_user: dict, db) -> N
 
 @router.callback_query(F.data.startswith("req:"))
 async def handle_request_action(
-    callback: CallbackQuery, state: FSMContext, db_user: dict, db, bot
+    callback: CallbackQuery, state: FSMContext, db_user: dict | None = None, db=None, bot=None
 ) -> None:
-    if not _is_owner(db_user):
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
 
@@ -362,8 +363,8 @@ async def handle_request_action(
 
 
 @router.callback_query(F.data == "admin:sections")
-async def handle_admin_sections(callback: CallbackQuery, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_sections(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
 
@@ -376,8 +377,8 @@ async def handle_admin_sections(callback: CallbackQuery, db_user: dict, db) -> N
 
 
 @router.callback_query(F.data.startswith("section:add"))
-async def handle_section_add(callback: CallbackQuery, state: FSMContext, db_user: dict) -> None:
-    if not _is_owner(db_user):
+async def handle_section_add(callback: CallbackQuery, state: FSMContext, db_user: dict | None = None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     await state.set_state(AdminStates.waiting_section_title)
@@ -387,8 +388,8 @@ async def handle_section_add(callback: CallbackQuery, state: FSMContext, db_user
 
 
 @router.callback_query(F.data.startswith("section:edit:"))
-async def handle_section_edit(callback: CallbackQuery, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_section_edit(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     _, _, section_id_raw = callback.data.split(":")
@@ -404,8 +405,8 @@ async def handle_section_edit(callback: CallbackQuery, db_user: dict, db) -> Non
 
 
 @router.callback_query(F.data.startswith("section:update:"))
-async def handle_section_update(callback: CallbackQuery, state: FSMContext, db_user: dict) -> None:
-    if not _is_owner(db_user):
+async def handle_section_update(callback: CallbackQuery, state: FSMContext, db_user: dict | None = None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     _, _, section_id_raw = callback.data.split(":")
@@ -416,8 +417,8 @@ async def handle_section_update(callback: CallbackQuery, state: FSMContext, db_u
 
 
 @router.callback_query(F.data.startswith("section:toggle:"))
-async def handle_section_toggle(callback: CallbackQuery, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_section_toggle(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     _, _, section_id_raw = callback.data.split(":")
@@ -436,9 +437,9 @@ async def handle_section_toggle(callback: CallbackQuery, db_user: dict, db) -> N
 
 @router.message(AdminStates.waiting_section_title)
 async def handle_section_title(
-    message: Message, state: FSMContext, db_user: dict
+    message: Message, state: FSMContext, db_user: dict | None = None
 ) -> None:
-    if not _is_owner(db_user):
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
     if not message.text:
@@ -451,9 +452,9 @@ async def handle_section_title(
 
 @router.message(AdminStates.waiting_section_content)
 async def handle_section_content(
-    message: Message, state: FSMContext, db_user: dict
+    message: Message, state: FSMContext, db_user: dict | None = None
 ) -> None:
-    if not _is_owner(db_user):
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
     if not message.text:
@@ -466,9 +467,9 @@ async def handle_section_content(
 
 @router.message(AdminStates.waiting_section_premium)
 async def handle_section_premium(
-    message: Message, state: FSMContext, db_user: dict, db
+    message: Message, state: FSMContext, db_user: dict | None = None, db=None
 ) -> None:
-    if not _is_owner(db_user):
+    if db_user is None or not _is_owner(db_user):
         await message.answer("Доступ запрещен.")
         return
 
@@ -499,8 +500,8 @@ async def handle_section_premium(
 
 
 @router.callback_query(F.data == "admin:logs")
-async def handle_admin_logs(callback: CallbackQuery, db_user: dict, db) -> None:
-    if not _is_owner(db_user):
+async def handle_admin_logs(callback: CallbackQuery, db_user: dict | None = None, db=None) -> None:
+    if db_user is None or not _is_owner(db_user):
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     logs = await list_recent_actions(db, 5)

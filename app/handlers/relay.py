@@ -15,8 +15,10 @@ router = Router()
 
 @router.message(F.from_user)
 async def handle_owner_replies(
-    message: Message, state: FSMContext, db_user: dict, db
+    message: Message, state: FSMContext, db_user: dict | None = None, db=None
 ) -> None:
+    if db_user is None:
+        return
     if Role(db_user["role"]) != Role.OWNER:
         return
 

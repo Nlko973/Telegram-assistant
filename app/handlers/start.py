@@ -15,7 +15,10 @@ router = Router()
 
 
 @router.message(CommandStart())
-async def handle_start(message: Message, db_user: dict, db) -> None:
+async def handle_start(message: Message, db_user: dict | None = None, db=None) -> None:
+    if db_user is None:
+        return await message.answer("❌ Error: User context not available. Please try again.")
+    
     await ensure_default_sections(db)
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)

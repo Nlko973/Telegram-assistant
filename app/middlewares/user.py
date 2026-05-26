@@ -14,10 +14,12 @@ class UserMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event: TelegramObject, data: dict) -> object:
         telegram_user = getattr(event, "from_user", None)
-        if telegram_user is None:
-            return await handler(event, data)
-
-        db: Database = data["db"]
-        db_user = await ensure_user(db, telegram_user, self._owner_id)
-        data["db_user"] = db_user
+        
+        if telegram_user is not None:
+            db: Database = data["db"]
+            db_user = await ensure_user(db, telegram_user, self._owner_id)
+            data["db_user"] = db_user
+        else:
+            data["db_user"] = None
+        
         return await handler(event, data)
