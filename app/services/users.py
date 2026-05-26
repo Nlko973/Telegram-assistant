@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import asyncio
 from aiogram.types import User
 
 from app.database.db import Database
@@ -11,49 +12,79 @@ logger = logging.getLogger(__name__)
 
 
 async def ensure_user(db: Database, user: User, owner_id: int) -> dict:
+    """Ensure user exists in database, creating if needed."""
     try:
         now = utcnow_iso()
-        row = await db.fetchone("SELECT * FROM users WHERE id = ?", user.id)
-        role = Role.OWNER.value if user.id == owner_id else Role.GUEST.value
+        user_id = user.id
+        
+        # Determine role
+        role = Role.OWNER.value if user_id == owner_id else Role.GUEST.value
+        logger.debug(f"ensure_user: user_id={user_id}, owner_id={owner_id}, role={role}")
 
+        # Try to fetch existing user
+        row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+        
         if row is None:
-            logger.debug(f"New user {user.id}: inserting into database with role {role}")
-            await db.execute(
-                """
-                INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                user.id,
-                user.username,
-                user.first_name,
-                user.last_name,
-                role,
-                now,
-                now,
-            )
+            # New user - insert
+            logger.info(f"New user {user_id}: inserting with role {role}")
+            try:
+                await db.execute(
+                    """
+                    INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    user_id,
+                    user.username,
+                    user.first_name,
+                    user.last_name,
+                    role,
+                    now,
+                    now,
+                )
+                logger.debug(f"Inserted user {user_id}")
+            except Exception as e:
+                logger.error(f"Failed to insert user {user_id}: {e}", exc_info=True)
+                raise
         else:
+            # Existing user - update
             current_role = row["role"]
-            if user.id == owner_id and current_role != Role.OWNER.value:
+            # If this is the owner, ensure they have owner role
+            if user_id == owner_id and current_role != Role.OWNER.value:
+                logger.info(f"User {user_id} is owner: upgrading role from {current_role} to {Role.OWNER.value}")
                 current_role = Role.OWNER.value
-            logger.debug(f"Existing user {user.id}: updating with role {current_role}")
-            await db.execute(
-                """
-                UPDATE users
-                SET username = ?, first_name = ?, last_name = ?, role = ?, last_active_at = ?
-                WHERE id = ?
-                """,
-                user.username,
-                user.first_name,
-                user.last_name,
-                current_role,
-                now,
-                user.id,
-            )
+            
+            logger.debug(f"Updating user {user_id} with role {current_role}")
+            try:
+                await db.execute(
+                    """
+                    UPDATE users
+                    SET username = ?, first_name = ?, last_name = ?, role = ?, last_active_at = ?
+                    WHERE id = ?
+                    """,
+                    user.username,
+                    user.first_name,
+                    user.last_name,
+                    current_role,
+                    now,
+                    user_id,
+                )
+                logger.debug(f"Updated user {user_id}")
+            except Exception as e:
+                logger.error(f"Failed to update user {user_id}: {e}", exc_info=True)
+                raise
 
-        row = await db.fetchone("SELECT * FROM users WHERE id = ?", user.id)
-        result = dict(row) if row else {}
-        logger.debug(f"ensure_user result for {user.id}: {result}")
+        # Fetch the user record (with small delay to ensure write is visible)
+        await asyncio.sleep(0.01)
+        row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+        
+        if row is None:
+            logger.error(f"User {user_id} not found after insert/update!")
+            return {}
+        
+        result = dict(row)
+        logger.info(f"ensure_user success for {user_id}: {result}")
         return result
+        
     except Exception as e:
         logger.error(f"ensure_user failed for user {user.id}: {e}", exc_info=True)
         return {}
