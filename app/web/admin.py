@@ -21,7 +21,7 @@ from app.services.permissions import grant_permission, resolve_permissions, revo
 from app.services.requests import get_request, list_requests, resolve_request
 from app.services.sections import add_section, ensure_default_sections, get_section, list_sections, section_access_label, toggle_section, update_section
 from app.services.settings import get_settings, set_setting
-from app.services.users import ban_user, ensure_manual_user, get_user, list_bans, list_users, reset_guest_messages, set_role, unban_user
+from app.services.users import ban_user, ensure_manual_user, get_user, list_bans, list_users, reset_guest_messages, set_role, unban_user, update_user_profile
 
 BASE_PATH = "/admin"
 LOGIN_PATH = f"{BASE_PATH}/login"
@@ -216,6 +216,7 @@ async def users_page(request: web.Request) -> web.Response:
         user_id = user["id"]
         actions = (
             f"<a class='button secondary' href='{BASE_PATH}/chat?user_id={user_id}'>Чат</a> "
+            f"<a class='button secondary' href='{BASE_PATH}/users/edit?user_id={user_id}'>Имя</a> "
             f"<a class='button secondary' href='{BASE_PATH}/users/permissions?user_id={user_id}'>Права</a> "
             f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><select name='action'><option value='set_role:guest'>Guest</option><option value='set_role:approved'>Approved</option><option value='set_role:premium'>Premium</option></select><button>Роль</button></form>"
             f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='reset'/><button class='secondary'>Лимит</button></form>"
@@ -277,6 +278,44 @@ async def user_permissions_save(request: web.Request) -> web.Response:
     raise web.HTTPFound(f"{BASE_PATH}/users/permissions?user_id={user_id}")
 
 
+async def user_edit_page(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    try:
+        user_id = int(request.query.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid user_id")
+    user = await get_user(db, user_id)
+    if not user:
+        user = await ensure_manual_user(db, user_id)
+    body = (
+        f"<div class='top'><h2>Пользователь {user_id}</h2><a class='button secondary' href='{BASE_PATH}/users'>Назад</a></div>"
+        f"<section class='card'><form method='post' action='{BASE_PATH}/users/edit'>"
+        f"<input type='hidden' name='user_id' value='{user_id}'/>"
+        f"<label>Username без @</label><p><input name='username' value='{_escape(user.get('username') or '')}' placeholder='username'/></p>"
+        f"<label>Имя</label><p><input name='first_name' value='{_escape(user.get('first_name') or '')}' placeholder='Имя'/></p>"
+        f"<label>Фамилия</label><p><input name='last_name' value='{_escape(user.get('last_name') or '')}' placeholder='Фамилия'/></p>"
+        "<button>Сохранить</button></form></section>"
+    )
+    return _page("Пользователь", body)
+
+
+async def user_edit_save(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    config = await _get_config(request)
+    data = await request.post()
+    try:
+        user_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid user_id")
+    await ensure_manual_user(db, user_id)
+    username = (data.get("username") or "").strip().lstrip("@") or None
+    first_name = (data.get("first_name") or "").strip() or None
+    last_name = (data.get("last_name") or "").strip() or None
+    await update_user_profile(db, user_id, username, first_name, last_name)
+    await log_action(db, config.owner_id, "web_update_user_profile", user_id, username)
+    raise web.HTTPFound(f"{BASE_PATH}/users/edit?user_id={user_id}")
+
+
 async def users_action(request: web.Request) -> web.Response:
     db = await _get_db(request)
     config = await _get_config(request)
@@ -310,7 +349,10 @@ async def chat_page(request: web.Request) -> web.Response:
     dialogs = await list_conversations(db, None, 100)
     user_id_raw = request.query.get("user_id")
     selected_id = int(user_id_raw) if user_id_raw and user_id_raw.isdigit() else (dialogs[0]["user_id"] if dialogs else None)
+    if selected_id:
+        await ensure_manual_user(db, selected_id)
     messages = await list_user_messages(db, selected_id, 80) if selected_id else []
+    selected_user = await get_user(db, selected_id) if selected_id else None
     people = "".join(
         f"<a class='button {'secondary' if d['user_id'] != selected_id else ''}' href='{BASE_PATH}/chat?user_id={d['user_id']}'>@{_escape(d.get('username') or d['user_id'])}</a>"
         for d in dialogs
@@ -321,6 +363,8 @@ async def chat_page(request: web.Request) -> web.Response:
         content = _escape(item.get("content") or f"[{item.get('message_type')}]")
         bubbles += f"<div class='msg {'owner' if owner else ''}'><div class='meta'>{_escape(item['created_at'])} · {'бот' if owner else 'пользователь'} · {_escape(item.get('message_type'))}</div>{content}</div>"
     selected_value = _escape(selected_id or "")
+    error = request.query.get("error") or ""
+    notice = f"<div class='card' style='border-color:#f5c2c7;color:#842029;background:#fff5f5'>{_escape(error)}</div>" if error else ""
     empty_people = '<span class="muted">Диалогов пока нет</span>'
     empty_chat = '<div class="muted">История пуста. Отправьте первое сообщение.</div>'
     status_actions = ""
@@ -335,8 +379,10 @@ async def chat_page(request: web.Request) -> web.Response:
         )
     body = (
         "<div class='top'><div><h2>Чат от имени бота</h2><div class='muted'>Можно выбрать существующий диалог или указать Telegram ID вручную.</div></div></div>"
+        f"{notice}"
         "<div class='split'><section class='card'>"
         f"<form method='get' action='{BASE_PATH}/chat'><label>Telegram ID</label><div class='toolbar'><input name='user_id' value='{selected_value}' placeholder='123456789'/><button>Открыть</button></div></form>"
+        f"<form method='post' action='{BASE_PATH}/users/edit'><input type='hidden' name='user_id' value='{selected_value}'/><label>Username</label><p><input name='username' value='{_escape((selected_user or {}).get('username') or '')}' placeholder='username'/></p><label>Имя</label><p><input name='first_name' value='{_escape((selected_user or {}).get('first_name') or '')}' placeholder='Имя'/></p><label>Фамилия</label><p><input name='last_name' value='{_escape((selected_user or {}).get('last_name') or '')}' placeholder='Фамилия'/></p><button class='secondary'>Сохранить имя</button></form>"
         f"<div class='toolbar'>{status_actions}</div>"
         f"<div class='toolbar'>{people or empty_people}</div></section>"
         "<section class='card'><div class='chat'>"

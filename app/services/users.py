@@ -101,6 +101,26 @@ async def ensure_manual_user(db: Database, user_id: int) -> dict:
     return dict(row)
 
 
+async def update_user_profile(
+    db: Database,
+    user_id: int,
+    username: str | None,
+    first_name: str | None,
+    last_name: str | None,
+) -> None:
+    await db.execute(
+        """
+        UPDATE users
+        SET username = ?, first_name = ?, last_name = ?
+        WHERE id = ?
+        """,
+        username,
+        first_name,
+        last_name,
+        user_id,
+    )
+
+
 async def list_users(
     db: Database, limit: int = 50, search: str | None = None
 ) -> list[dict]:
