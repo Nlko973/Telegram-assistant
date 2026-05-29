@@ -1,39 +1,27 @@
 from __future__ import annotations
 
 import html
-import logging
 import secrets
 import time
 from typing import Iterable
 
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import BufferedInputFile
 from aiohttp import web
+from aiohttp.web_request import FileField
 
 from app.config import Config
 from app.database.db import Database
-from app.permissions.definitions import Role
+from app.permissions.definitions import Permission, Role
 from app.services.audit import list_recent_actions, log_action
-from app.services.conversations import list_conversations, set_status
-from app.services.messages import list_messages_global
+from app.services.conversations import list_conversations, set_status, touch_conversation
+from app.services.messages import list_messages_global, list_user_messages, record_message
+from app.services.permissions import grant_permission, resolve_permissions, revoke_permission
 from app.services.requests import get_request, list_requests, resolve_request
-from app.services.sections import (
-    add_section,
-    ensure_default_sections,
-    get_section,
-    list_sections,
-    toggle_section,
-    update_section,
-)
+from app.services.sections import add_section, ensure_default_sections, get_section, list_sections, toggle_section, update_section
 from app.services.settings import get_settings, set_setting
-from app.services.users import (
-    ban_user,
-    list_bans,
-    list_users,
-    reset_guest_messages,
-    set_role,
-    unban_user,
-)
-
-logger = logging.getLogger(__name__)
+from app.services.users import ban_user, ensure_manual_user, get_user, list_bans, list_users, reset_guest_messages, set_role, unban_user
 
 BASE_PATH = "/admin"
 LOGIN_PATH = f"{BASE_PATH}/login"
@@ -42,9 +30,11 @@ LOGOUT_PATH = f"{BASE_PATH}/logout"
 
 def _client_ip(request: web.Request) -> str:
     forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.remote or "unknown"
+    return forwarded.split(",")[0].strip() if forwarded else request.remote or "unknown"
+
+
+def _escape(value: object) -> str:
+    return html.escape(str(value)) if value is not None else ""
 
 
 def _auth_state(request: web.Request) -> dict:
@@ -53,9 +43,9 @@ def _auth_state(request: web.Request) -> dict:
 
 def _cleanup_sessions(state: dict) -> None:
     now = time.time()
-    expired = [token for token, entry in state["sessions"].items() if entry["expires_at"] <= now]
-    for token in expired:
-        state["sessions"].pop(token, None)
+    for token, entry in list(state["sessions"].items()):
+        if entry["expires_at"] <= now:
+            state["sessions"].pop(token, None)
 
 
 def _is_blocked(state: dict, ip: str) -> tuple[bool, int]:
@@ -63,10 +53,9 @@ def _is_blocked(state: dict, ip: str) -> tuple[bool, int]:
     if not entry:
         return False, 0
     blocked_until = entry.get("blocked_until", 0)
-    now = time.time()
-    if blocked_until and blocked_until > now:
-        return True, int(blocked_until - now)
-    if blocked_until and blocked_until <= now:
+    if blocked_until > time.time():
+        return True, int(blocked_until - time.time())
+    if blocked_until:
         state["failures"].pop(ip, None)
     return False, 0
 
@@ -79,71 +68,55 @@ def _register_failure(state: dict, ip: str, max_attempts: int, block_seconds: in
         entry["count"] = 0
 
 
-def _set_session(state: dict, token: str, ip: str, ttl: int) -> None:
-    state["sessions"][token] = {"ip": ip, "expires_at": time.time() + ttl}
-
-
 def _session_valid(state: dict, token: str | None, ip: str) -> bool:
     if not token:
         return False
     _cleanup_sessions(state)
     entry = state["sessions"].get(token)
-    if not entry:
-        return False
-    if entry["expires_at"] <= time.time():
-        state["sessions"].pop(token, None)
-        return False
-    if entry.get("ip") != ip:
-        return False
-    return True
-
-
-def _escape(value: object) -> str:
-    return html.escape(str(value)) if value is not None else ""
+    return bool(entry and entry["expires_at"] > time.time() and entry.get("ip") == ip)
 
 
 def _page(title: str, body: str) -> web.Response:
-    return web.Response(
-        text=(
-            "<!doctype html>"
-            "<html lang='ru'>"
-            "<head>"
-            "<meta charset='utf-8'/>"
-            f"<title>{_escape(title)}</title>"
-            "<style>"
-            "body{font-family:Arial, sans-serif; margin:24px;}"
-            "nav a{margin-right:12px;}"
-            "table{border-collapse:collapse; width:100%; margin-top:12px;}"
-            "th,td{border:1px solid #ddd; padding:8px; text-align:left;}"
-            "th{background:#f5f5f5;}"
-            "form{margin:0;}"
-            ".actions form{display:inline-block; margin-right:6px;}"
-            ".muted{color:#777; font-size:12px;}"
-            "textarea{width:100%; min-height:120px;}"
-            "</style>"
-            "</head>"
-            "<body>"
-            f"{body}"
-            "</body></html>"
-        ),
-        content_type="text/html",
-    )
-
-
-def _nav() -> str:
-    return (
-        "<nav>"
-        f"<a href='{BASE_PATH}/'>Главная</a>"
+    css = """
+    :root{color-scheme:light;--bg:#f6f7f9;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d9dee7;--accent:#1f7a5c;--danger:#b42318;--soft:#eef6f3}
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
+    a{color:var(--accent);text-decoration:none} .layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh} nav h1{font-size:18px;margin:0 0 18px}
+    nav a{display:block;color:#dbe3ea;padding:10px 12px;border-radius:8px;margin:3px 0} nav a:hover{background:#202a35;color:#fff}
+    main{padding:24px;max-width:1280px;width:100%}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px}
+    h2{font-size:24px;margin:0} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}.stat{font-size:26px;font-weight:700;margin-top:4px}
+    table{border-collapse:separate;border-spacing:0;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef1f5;font-size:12px;text-transform:uppercase;color:#475467}tr:last-child td{border-bottom:0}
+    input,textarea,select{width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:var(--text)}textarea{min-height:110px;resize:vertical}
+    button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-block}button.secondary,.button.secondary{background:#e9edf2;color:#202a35}
+    button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}
+    .split{display:grid;grid-template-columns:320px 1fr;gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:75%;padding:10px 12px;border-radius:8px;background:#edf2f7}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid #c8e3d8}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
+    @media(max-width:800px){.layout{grid-template-columns:1fr}nav{height:auto;position:static}.grid,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:100%}}
+    """
+    nav = (
+        "<nav><h1>Niko Gate</h1>"
+        f"<a href='{BASE_PATH}/'>Обзор</a>"
+        f"<a href='{BASE_PATH}/chat'>Чат</a>"
         f"<a href='{BASE_PATH}/users'>Пользователи</a>"
         f"<a href='{BASE_PATH}/requests'>Заявки</a>"
         f"<a href='{BASE_PATH}/sections'>Разделы</a>"
         f"<a href='{BASE_PATH}/content'>Контент</a>"
         f"<a href='{BASE_PATH}/logs'>Логи</a>"
-        f"<a href='{BASE_PATH}/dialogs'>Диалоги</a>"
         f"<a href='{BASE_PATH}/search'>Поиск</a>"
         f"<a href='{LOGOUT_PATH}'>Выход</a>"
-        "</nav><hr/>"
+        "</nav>"
     )
+    return web.Response(
+        text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{_escape(title)}</title><style>{css}</style></head><body><div class='layout'>{nav}<main>{body}</main></div></body></html>",
+        content_type="text/html",
+    )
+
+
+def _table(headers: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
+    head = "".join(f"<th>{_escape(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
 async def _get_db(request: web.Request) -> Database:
@@ -154,52 +127,31 @@ async def _get_config(request: web.Request) -> Config:
     return request.app["config"]
 
 
-def _table(headers: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
-    head = "".join(f"<th>{_escape(h)}</th>" for h in headers)
-    body = "".join(
-        "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows
-    )
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+async def _get_bot(request: web.Request) -> Bot:
+    return request.app["bot"]
 
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler) -> web.StreamResponse:
-    if not request.path.startswith(BASE_PATH):
+    if not request.path.startswith(BASE_PATH) or request.path in {LOGIN_PATH, LOGOUT_PATH}:
         return await handler(request)
-    if request.path in {LOGIN_PATH, LOGOUT_PATH}:
-        return await handler(request)
-
-    state = _auth_state(request)
-    ip = _client_ip(request)
-    token = request.cookies.get("admin_session")
-    if _session_valid(state, token, ip):
+    if _session_valid(_auth_state(request), request.cookies.get("admin_session"), _client_ip(request)):
         return await handler(request)
     raise web.HTTPFound(LOGIN_PATH)
 
 
 async def login_page(request: web.Request, message: str | None = None) -> web.Response:
-    state = _auth_state(request)
-    ip = _client_ip(request)
-    blocked, remaining = _is_blocked(state, ip)
-    notice = ""
-    if blocked:
-        notice = (
-            f"<p style='color:#b00020'>Слишком много попыток. "
-            f"Подождите {remaining} сек.</p>"
-        )
-    elif message:
-        notice = f"<p style='color:#b00020'>{_escape(message)}</p>"
-
+    blocked, remaining = _is_blocked(_auth_state(request), _client_ip(request))
+    notice = f"<p class='muted'>Слишком много попыток. Подождите {remaining} сек.</p>" if blocked else (f"<p class='muted'>{_escape(message)}</p>" if message else "")
     body = (
+        "<section class='card' style='max-width:420px;margin:8vh auto'>"
         "<h2>Вход в админ-панель</h2>"
-        f"{notice}"
-        f"<form method='post' action='{LOGIN_PATH}'>"
-        "<div><input name='username' placeholder='Логин' required/></div>"
-        "<div><input name='password' type='password' placeholder='Пароль' required/></div>"
-        "<button>Войти</button>"
-        "</form>"
+        f"{notice}<form method='post' action='{LOGIN_PATH}'>"
+        "<p><input name='username' placeholder='Логин' required/></p>"
+        "<p><input name='password' type='password' placeholder='Пароль' required/></p>"
+        "<button>Войти</button></form></section>"
     )
-    return _page("Вход", body)
+    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Вход</title></head><body>{body}</body></html>", content_type="text/html")
 
 
 async def login_submit(request: web.Request) -> web.Response:
@@ -209,131 +161,132 @@ async def login_submit(request: web.Request) -> web.Response:
     blocked, remaining = _is_blocked(state, ip)
     if blocked:
         return await login_page(request, f"Блокировка {remaining} сек.")
-
     data = await request.post()
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
-    if secrets.compare_digest(username, config.web_admin_user) and secrets.compare_digest(
-        password, config.web_admin_pass
-    ):
+    if secrets.compare_digest(username, config.web_admin_user) and secrets.compare_digest(password, config.web_admin_pass):
         token = secrets.token_urlsafe(32)
-        _set_session(state, token, ip, config.web_admin_session_ttl)
+        state["sessions"][token] = {"ip": ip, "expires_at": time.time() + config.web_admin_session_ttl}
         state["failures"].pop(ip, None)
         response = web.HTTPFound(f"{BASE_PATH}/")
-        response.set_cookie(
-            "admin_session",
-            token,
-            max_age=config.web_admin_session_ttl,
-            httponly=True,
-            samesite="Strict",
-            path=BASE_PATH,
-        )
+        response.set_cookie("admin_session", token, max_age=config.web_admin_session_ttl, httponly=True, samesite="Strict", path=BASE_PATH)
         return response
-
-    _register_failure(
-        state, ip, config.web_admin_max_attempts, config.web_admin_block_seconds
-    )
+    _register_failure(state, ip, config.web_admin_max_attempts, config.web_admin_block_seconds)
     return await login_page(request, "Неверный логин или пароль.")
 
 
 async def logout(request: web.Request) -> web.Response:
-    state = _auth_state(request)
     token = request.cookies.get("admin_session")
     if token:
-        state["sessions"].pop(token, None)
+        _auth_state(request)["sessions"].pop(token, None)
     response = web.HTTPFound(LOGIN_PATH)
     response.del_cookie("admin_session", path=BASE_PATH)
     return response
 
 
 async def home(request: web.Request) -> web.Response:
-    body = _nav() + (
-        "<h2>Админ-панель</h2>"
-        "<p class='muted'>Доступ к настройкам бота через веб-интерфейс.</p>"
+    db = await _get_db(request)
+    users_count = (await db.fetchone("SELECT COUNT(*) AS count FROM users"))["count"]
+    dialogs_count = (await db.fetchone("SELECT COUNT(*) AS count FROM conversations"))["count"]
+    requests_count = (await db.fetchone("SELECT COUNT(*) AS count FROM access_requests WHERE status = ?", "pending"))["count"]
+    logs = await list_recent_actions(db, limit=8)
+    rows = [(_escape(x["created_at"]), _escape(x["action"]), _escape(x.get("target_id") or "-")) for x in logs]
+    body = (
+        "<div class='top'><div><h2>Обзор</h2><div class='muted'>Управление ботом, диалогами, заявками и контентом.</div></div>"
+        f"<a class='button' href='{BASE_PATH}/chat'>Открыть чат</a></div>"
+        "<div class='grid'>"
+        f"<div class='card'><div class='muted'>Пользователей</div><div class='stat'>{users_count}</div></div>"
+        f"<div class='card'><div class='muted'>Диалоги</div><div class='stat'>{dialogs_count}</div></div>"
+        f"<div class='card'><div class='muted'>Новые заявки</div><div class='stat'>{requests_count}</div></div>"
+        f"<div class='card'><div class='muted'>Быстро</div><p><a href='{BASE_PATH}/content'>Настроить тексты</a></p></div>"
+        "</div><h3>Последние действия</h3>"
+        + _table(["Когда", "Действие", "Цель"], rows)
     )
-    return _page("Админ-панель", body)
+    return _page("Обзор", body)
 
 
 async def users_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
     query = request.query.get("search") or ""
-    users = await list_users(db, limit=100, search=query if query else None)
-    bans = await list_bans(db, limit=200)
-    banned_ids = {item["user_id"] for item in bans}
-
+    users = await list_users(db, limit=100, search=query or None)
+    banned_ids = {item["user_id"] for item in await list_bans(db, limit=200)}
     rows = []
     for user in users:
         user_id = user["id"]
         actions = (
-            "<div class='actions'>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='set_role:guest'/>"
-            "<button>Guest</button></form>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='set_role:approved'/>"
-            "<button>Approved</button></form>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='set_role:premium'/>"
-            "<button>Premium</button></form>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='reset'/>"
-            "<button>Сброс лимита</button></form>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='ban'/>"
-            "<button>Бан</button></form>"
-            f"<form method='post' action='{BASE_PATH}/users/action'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='action' value='unban'/>"
-            "<button>Разбан</button></form>"
-            "</div>"
+            f"<a class='button secondary' href='{BASE_PATH}/chat?user_id={user_id}'>Чат</a> "
+            f"<a class='button secondary' href='{BASE_PATH}/users/permissions?user_id={user_id}'>Права</a> "
+            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><select name='action'><option value='set_role:guest'>Guest</option><option value='set_role:approved'>Approved</option><option value='set_role:premium'>Premium</option></select><button>Роль</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='reset'/><button class='secondary'>Лимит</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='ban'/><button class='danger'>Бан</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='unban'/><button class='secondary'>Разбан</button></form>"
         )
-        rows.append(
-            (
-                _escape(user_id),
-                _escape(user.get("username") or "-"),
-                _escape(user.get("first_name") or "-"),
-                _escape(user.get("role")),
-                _escape(user.get("guest_messages_sent")),
-                _escape("yes" if user_id in banned_ids else "no"),
-                actions,
-            )
-        )
-
-    body = _nav() + (
-        "<h2>Пользователи</h2>"
-        "<form method='get'>"
-        "<input name='search' placeholder='Поиск по ID/username/имени'/>"
-        "<button>Найти</button>"
-        "</form>"
-        + _table(
-            ["ID", "Username", "Имя", "Роль", "Guest лимит", "Бан", "Действия"], rows
-        )
+        rows.append((_escape(user_id), _escape(user.get("username") or "-"), _escape(user.get("first_name") or "-"), _escape(user.get("role")), _escape(user.get("guest_messages_sent")), "да" if user_id in banned_ids else "нет", actions))
+    body = (
+        "<div class='top'><h2>Пользователи</h2></div>"
+        f"<form class='toolbar' method='get'><input style='max-width:360px' name='search' value='{_escape(query)}' placeholder='ID, username или имя'/><button>Найти</button></form>"
+        + _table(["ID", "Username", "Имя", "Роль", "Guest лимит", "Бан", "Действия"], rows)
     )
     return _page("Пользователи", body)
+
+
+async def user_permissions_page(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    try:
+        user_id = int(request.query.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid user_id")
+    user = await get_user(db, user_id)
+    if not user:
+        raise web.HTTPNotFound(text="User not found")
+    permissions = await resolve_permissions(db, user_id, Role(user["role"]))
+    rows = []
+    for permission in Permission:
+        checked = "checked" if permission in permissions else ""
+        rows.append(
+            "<label class='card' style='display:block;margin-bottom:8px'>"
+            f"<input style='width:auto' type='checkbox' name='permissions' value='{permission.value}' {checked}/> "
+            f"{_escape(permission.value)}</label>"
+        )
+    body = (
+        f"<div class='top'><h2>Права пользователя {user_id}</h2><a class='button secondary' href='{BASE_PATH}/users'>Назад</a></div>"
+        f"<form method='post' action='{BASE_PATH}/users/permissions'>"
+        f"<input type='hidden' name='user_id' value='{user_id}'/>"
+        + "".join(rows)
+        + "<button>Сохранить права</button></form>"
+    )
+    return _page("Права пользователя", body)
+
+
+async def user_permissions_save(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    config = await _get_config(request)
+    data = await request.post()
+    try:
+        user_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid user_id")
+    selected = set(data.getall("permissions", []))
+    for permission in Permission:
+        if permission.value in selected:
+            await grant_permission(db, user_id, permission)
+        else:
+            await revoke_permission(db, user_id, permission)
+    await log_action(db, config.owner_id, "web_update_permissions", user_id, ",".join(sorted(selected)))
+    raise web.HTTPFound(f"{BASE_PATH}/users/permissions?user_id={user_id}")
 
 
 async def users_action(request: web.Request) -> web.Response:
     db = await _get_db(request)
     config = await _get_config(request)
     data = await request.post()
-    user_id_raw = data.get("user_id")
-    action = data.get("action", "")
     try:
-        user_id = int(user_id_raw)
+        user_id = int(data.get("user_id"))
     except (TypeError, ValueError):
         raise web.HTTPBadRequest(text="Invalid user_id")
-
+    action = data.get("action", "")
     if action.startswith("set_role:"):
-        role_raw = action.split(":", 1)[1]
-        try:
-            role = Role(role_raw)
-        except ValueError:
-            raise web.HTTPBadRequest(text="Invalid role")
+        role = Role(action.split(":", 1)[1])
         await set_role(db, user_id, role)
         await log_action(db, config.owner_id, "web_set_role", user_id, role.value)
     elif action == "reset":
@@ -348,63 +301,111 @@ async def users_action(request: web.Request) -> web.Response:
         await log_action(db, config.owner_id, "web_unban_user", user_id, None)
     else:
         raise web.HTTPBadRequest(text="Invalid action")
-
     raise web.HTTPFound(f"{BASE_PATH}/users")
+
+
+async def chat_page(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    dialogs = await list_conversations(db, None, 100)
+    user_id_raw = request.query.get("user_id")
+    selected_id = int(user_id_raw) if user_id_raw and user_id_raw.isdigit() else (dialogs[0]["user_id"] if dialogs else None)
+    messages = await list_user_messages(db, selected_id, 80) if selected_id else []
+    people = "".join(
+        f"<a class='button {'secondary' if d['user_id'] != selected_id else ''}' href='{BASE_PATH}/chat?user_id={d['user_id']}'>@{_escape(d.get('username') or d['user_id'])}</a>"
+        for d in dialogs
+    )
+    bubbles = ""
+    for item in reversed(messages):
+        owner = item["direction"] == "owner_to_user"
+        content = _escape(item.get("content") or f"[{item.get('message_type')}]")
+        bubbles += f"<div class='msg {'owner' if owner else ''}'><div class='meta'>{_escape(item['created_at'])} · {'бот' if owner else 'пользователь'} · {_escape(item.get('message_type'))}</div>{content}</div>"
+    selected_value = _escape(selected_id or "")
+    empty_people = '<span class="muted">Диалогов пока нет</span>'
+    empty_chat = '<div class="muted">История пуста. Отправьте первое сообщение.</div>'
+    status_actions = ""
+    if selected_id:
+        status_actions = (
+            f"<form class='inline' method='post' action='{BASE_PATH}/dialogs/status'>"
+            f"<input type='hidden' name='user_id' value='{selected_id}'/>"
+            "<input type='hidden' name='status' value='active'/><button class='secondary'>Активный</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/dialogs/status'>"
+            f"<input type='hidden' name='user_id' value='{selected_id}'/>"
+            "<input type='hidden' name='status' value='archived'/><button class='secondary'>В архив</button></form>"
+        )
+    body = (
+        "<div class='top'><div><h2>Чат от имени бота</h2><div class='muted'>Можно выбрать существующий диалог или указать Telegram ID вручную.</div></div></div>"
+        "<div class='split'><section class='card'>"
+        f"<form method='get' action='{BASE_PATH}/chat'><label>Telegram ID</label><div class='toolbar'><input name='user_id' value='{selected_value}' placeholder='123456789'/><button>Открыть</button></div></form>"
+        f"<div class='toolbar'>{status_actions}</div>"
+        f"<div class='toolbar'>{people or empty_people}</div></section>"
+        "<section class='card'><div class='chat'>"
+        f"{bubbles or empty_chat}</div>"
+        f"<form method='post' enctype='multipart/form-data' action='{BASE_PATH}/chat/send' style='margin-top:14px'>"
+        f"<input type='hidden' name='user_id' value='{selected_value}'/>"
+        "<label>Сообщение</label><textarea name='text' placeholder='Текст сообщения'></textarea>"
+        "<div class='toolbar'><select name='file_kind' style='max-width:180px'><option value='document'>Файл</option><option value='photo'>Фото</option><option value='video'>Видео</option></select><input type='file' name='file'/><button>Отправить</button></div>"
+        "</form></section></div>"
+    )
+    return _page("Чат", body)
+
+
+async def chat_send(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    bot = await _get_bot(request)
+    config = await _get_config(request)
+    data = await request.post()
+    try:
+        user_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Укажите Telegram ID")
+    text = (data.get("text") or "").strip()
+    file = data.get("file")
+    file_kind = data.get("file_kind") or "document"
+    await ensure_manual_user(db, user_id)
+    try:
+        if isinstance(file, FileField) and file.filename:
+            payload = BufferedInputFile(file.file.read(), filename=file.filename)
+            caption = text or None
+            if file_kind == "photo":
+                sent = await bot.send_photo(user_id, payload, caption=caption)
+                message_type = "photo"
+            elif file_kind == "video":
+                sent = await bot.send_video(user_id, payload, caption=caption)
+                message_type = "video"
+            else:
+                sent = await bot.send_document(user_id, payload, caption=caption)
+                message_type = "document"
+            content = text or file.filename
+        elif text:
+            sent = await bot.send_message(user_id, text)
+            message_type = "text"
+            content = text
+        else:
+            raise web.HTTPBadRequest(text="Нужен текст или файл")
+    except TelegramAPIError as exc:
+        raise web.HTTPBadRequest(text=f"Telegram не принял отправку: {exc}") from exc
+    await record_message(db, user_id, "owner_to_user", message_type, sent.message_id, sent.message_id, content)
+    await touch_conversation(db, user_id)
+    await log_action(db, config.owner_id, "web_send_message", user_id, message_type)
+    raise web.HTTPFound(f"{BASE_PATH}/chat?user_id={user_id}")
 
 
 async def requests_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
     status = request.query.get("status")
     requests = await list_requests(db, status=status, limit=100)
-
     rows = []
     for item in requests:
         req_id = item["id"]
         actions = (
-            "<div class='actions'>"
-            f"<form method='post' action='{BASE_PATH}/requests/action'>"
-            f"<input type='hidden' name='request_id' value='{req_id}'/>"
-            "<input type='hidden' name='action' value='approve'/>"
-            "<button>Approved</button></form>"
-            f"<form method='post' action='{BASE_PATH}/requests/action'>"
-            f"<input type='hidden' name='request_id' value='{req_id}'/>"
-            "<input type='hidden' name='action' value='premium'/>"
-            "<button>Premium</button></form>"
-            f"<form method='post' action='{BASE_PATH}/requests/action'>"
-            f"<input type='hidden' name='request_id' value='{req_id}'/>"
-            "<input type='hidden' name='action' value='reject'/>"
-            "<button>Отклонить</button></form>"
-            f"<form method='post' action='{BASE_PATH}/requests/action'>"
-            f"<input type='hidden' name='request_id' value='{req_id}'/>"
-            "<input type='hidden' name='action' value='ban'/>"
-            "<button>Бан</button></form>"
-            "</div>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/requests/action'><input type='hidden' name='request_id' value='{req_id}'/><input type='hidden' name='action' value='approve'/><button>Approved</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/requests/action'><input type='hidden' name='request_id' value='{req_id}'/><input type='hidden' name='action' value='premium'/><button>Premium</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/requests/action'><input type='hidden' name='request_id' value='{req_id}'/><input type='hidden' name='action' value='reject'/><button class='secondary'>Отклонить</button></form>"
+            f"<form class='inline' method='post' action='{BASE_PATH}/requests/action'><input type='hidden' name='request_id' value='{req_id}'/><input type='hidden' name='action' value='ban'/><button class='danger'>Бан</button></form>"
+            f"<a class='button secondary' href='{BASE_PATH}/chat?user_id={item['user_id']}'>Ответить</a>"
         )
-        rows.append(
-            (
-                _escape(req_id),
-                _escape(item.get("user_id")),
-                _escape(item.get("request_type")),
-                _escape(item.get("status")),
-                _escape(item.get("created_at")),
-                _escape(item.get("message") or "—"),
-                actions,
-            )
-        )
-
-    body = _nav() + (
-        "<h2>Заявки</h2>"
-        "<div class='muted'>Фильтр: "
-        f"<a href='{BASE_PATH}/requests'>Все</a> | "
-        f"<a href='{BASE_PATH}/requests?status=pending'>Pending</a> | "
-        f"<a href='{BASE_PATH}/requests?status=approved'>Approved</a> | "
-        f"<a href='{BASE_PATH}/requests?status=rejected'>Rejected</a>"
-        "</div>"
-        + _table(
-            ["ID", "User", "Тип", "Статус", "Создано", "Сообщение", "Действия"],
-            rows,
-        )
-    )
+        rows.append((_escape(req_id), _escape(item.get("user_id")), _escape(item.get("request_type")), _escape(item.get("status")), _escape(item.get("created_at")), _escape(item.get("message") or "-"), actions))
+    body = "<div class='top'><h2>Заявки</h2></div><div class='toolbar'>" + f"<a href='{BASE_PATH}/requests'>Все</a><a href='{BASE_PATH}/requests?status=pending'>Pending</a><a href='{BASE_PATH}/requests?status=approved'>Approved</a><a href='{BASE_PATH}/requests?status=rejected'>Rejected</a></div>" + _table(["ID", "User", "Тип", "Статус", "Создано", "Сообщение", "Действия"], rows)
     return _page("Заявки", body)
 
 
@@ -412,38 +413,28 @@ async def requests_action(request: web.Request) -> web.Response:
     db = await _get_db(request)
     config = await _get_config(request)
     data = await request.post()
-    req_id_raw = data.get("request_id")
-    action = data.get("action", "")
-    try:
-        req_id = int(req_id_raw)
-    except (TypeError, ValueError):
-        raise web.HTTPBadRequest(text="Invalid request_id")
-
+    req_id = int(data.get("request_id"))
     request_row = await get_request(db, req_id)
     if not request_row:
         raise web.HTTPNotFound(text="Request not found")
-
     user_id = request_row["user_id"]
+    action = data.get("action", "")
     if action == "approve":
         await set_role(db, user_id, Role.APPROVED)
         await reset_guest_messages(db, user_id)
         await resolve_request(db, req_id, "approved", config.owner_id, None)
-        await log_action(db, config.owner_id, "web_approve_request", user_id, f"{req_id}")
     elif action == "premium":
         await set_role(db, user_id, Role.PREMIUM)
         await reset_guest_messages(db, user_id)
         await resolve_request(db, req_id, "approved", config.owner_id, "premium")
-        await log_action(db, config.owner_id, "web_premium_request", user_id, f"{req_id}")
     elif action == "reject":
         await resolve_request(db, req_id, "rejected", config.owner_id, None)
-        await log_action(db, config.owner_id, "web_reject_request", user_id, f"{req_id}")
     elif action == "ban":
         await ban_user(db, user_id, config.owner_id, "request")
         await resolve_request(db, req_id, "rejected", config.owner_id, "banned")
-        await log_action(db, config.owner_id, "web_ban_request", user_id, f"{req_id}")
     else:
         raise web.HTTPBadRequest(text="Invalid action")
-
+    await log_action(db, config.owner_id, f"web_request_{action}", user_id, str(req_id))
     raise web.HTTPFound(f"{BASE_PATH}/requests")
 
 
@@ -451,44 +442,13 @@ async def sections_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
     await ensure_default_sections(db)
     sections = await list_sections(db, include_inactive=True)
-
     rows = []
     for section in sections:
         sec_id = section["id"]
-        actions = (
-            "<div class='actions'>"
-            f"<a href='{BASE_PATH}/sections/edit?section_id={sec_id}'>Изменить</a> "
-            f"<form method='post' action='{BASE_PATH}/sections/toggle'>"
-            f"<input type='hidden' name='section_id' value='{sec_id}'/>"
-            f"<input type='hidden' name='is_active' value='{'0' if section['is_active'] else '1'}'/>"
-            f"<button>{'Отключить' if section['is_active'] else 'Включить'}</button></form>"
-            "</div>"
-        )
-        rows.append(
-            (
-                _escape(sec_id),
-                _escape(section.get("title")),
-                _escape("yes" if section.get("is_premium") else "no"),
-                _escape("yes" if section.get("is_active") else "no"),
-                actions,
-            )
-        )
-
-    add_form = (
-        "<h3>Новый раздел</h3>"
-        f"<form method='post' action='{BASE_PATH}/sections/add'>"
-        "<div><input name='title' placeholder='Название' required/></div>"
-        "<div><textarea name='content' placeholder='Контент'></textarea></div>"
-        "<div><label><input type='checkbox' name='is_premium'/> Premium</label></div>"
-        "<button>Добавить</button>"
-        "</form>"
-    )
-
-    body = _nav() + (
-        "<h2>Разделы</h2>"
-        + _table(["ID", "Название", "Premium", "Активен", "Действия"], rows)
-        + add_form
-    )
+        actions = f"<a class='button secondary' href='{BASE_PATH}/sections/edit?section_id={sec_id}'>Изменить</a> <form class='inline' method='post' action='{BASE_PATH}/sections/toggle'><input type='hidden' name='section_id' value='{sec_id}'/><input type='hidden' name='is_active' value='{'0' if section['is_active'] else '1'}'/><button>{'Отключить' if section['is_active'] else 'Включить'}</button></form>"
+        rows.append((_escape(sec_id), _escape(section.get("title")), "да" if section.get("is_premium") else "нет", "да" if section.get("is_active") else "нет", actions))
+    add_form = f"<section class='card'><h3>Новый раздел</h3><form method='post' action='{BASE_PATH}/sections/add'><p><input name='title' placeholder='Название' required/></p><p><textarea name='content' placeholder='Контент'></textarea></p><p><label><input style='width:auto' type='checkbox' name='is_premium'/> Premium</label></p><button>Добавить</button></form></section>"
+    body = "<div class='top'><h2>Разделы</h2></div>" + _table(["ID", "Название", "Premium", "Активен", "Действия"], rows) + add_form
     return _page("Разделы", body)
 
 
@@ -496,193 +456,71 @@ async def sections_add(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
     title = (data.get("title") or "").strip()
-    content = (data.get("content") or "").strip()
-    is_premium = data.get("is_premium") == "on"
     if not title:
         raise web.HTTPBadRequest(text="Title required")
-    await add_section(db, title, content, is_premium)
+    await add_section(db, title, (data.get("content") or "").strip(), data.get("is_premium") == "on")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
 async def sections_edit(request: web.Request) -> web.Response:
     db = await _get_db(request)
-    sec_id_raw = request.query.get("section_id")
-    try:
-        sec_id = int(sec_id_raw)
-    except (TypeError, ValueError):
-        raise web.HTTPBadRequest(text="Invalid section_id")
+    sec_id = int(request.query.get("section_id"))
     section = await get_section(db, sec_id)
     if not section:
         raise web.HTTPNotFound(text="Section not found")
-    body = _nav() + (
-        "<h2>Редактировать раздел</h2>"
-        f"<form method='post' action='{BASE_PATH}/sections/update'>"
-        f"<input type='hidden' name='section_id' value='{sec_id}'/>"
-        f"<div><input name='title' value='{_escape(section.get('title'))}' required/></div>"
-        f"<div><textarea name='content'>{_escape(section.get('content') or '')}</textarea></div>"
-        "<div>"
-        f"<label><input type='checkbox' name='is_premium' {'checked' if section.get('is_premium') else ''}/> Premium</label>"
-        "</div>"
-        "<button>Сохранить</button>"
-        "</form>"
-    )
+    body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><p><label><input style='width:auto' type='checkbox' name='is_premium' {'checked' if section.get('is_premium') else ''}/> Premium</label></p><button>Сохранить</button></form></section>"
     return _page("Редактировать раздел", body)
 
 
 async def sections_update(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
-    try:
-        sec_id = int(data.get("section_id"))
-    except (TypeError, ValueError):
-        raise web.HTTPBadRequest(text="Invalid section_id")
-    title = (data.get("title") or "").strip()
-    content = (data.get("content") or "").strip()
-    is_premium = data.get("is_premium") == "on"
-    if not title:
-        raise web.HTTPBadRequest(text="Title required")
-    await update_section(db, sec_id, title, content, is_premium)
+    await update_section(db, int(data.get("section_id")), (data.get("title") or "").strip(), (data.get("content") or "").strip(), data.get("is_premium") == "on")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
 async def sections_toggle(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
-    try:
-        sec_id = int(data.get("section_id"))
-    except (TypeError, ValueError):
-        raise web.HTTPBadRequest(text="Invalid section_id")
-    is_active = data.get("is_active") == "1"
-    await toggle_section(db, sec_id, is_active)
+    await toggle_section(db, int(data.get("section_id")), data.get("is_active") == "1")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
 async def content_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
-    keys = [
-        "start_text",
-        "guest_limit_reached",
-        "basic_info",
-        "full_info",
-        "basic_contacts",
-        "full_contacts",
-        "music_info",
-    ]
+    keys = ["start_text", "guest_limit_reached", "basic_info", "full_info", "basic_contacts", "full_contacts", "music_info"]
+    labels = {"start_text": "Приветствие", "guest_limit_reached": "Лимит гостя", "basic_info": "Базовая информация", "full_info": "Полная информация", "basic_contacts": "Базовые контакты", "full_contacts": "Полные контакты", "music_info": "Музыка"}
     values = await get_settings(db, keys)
-
-    def field(name: str, label: str) -> str:
-        return (
-            f"<label>{_escape(label)}</label>"
-            f"<textarea name='{_escape(name)}'>{_escape(values.get(name) or '')}</textarea>"
-        )
-
-    body = _nav() + (
-        "<h2>Контент</h2>"
-        f"<form method='post' action='{BASE_PATH}/content/save'>"
-        + field("start_text", "Start текст")
-        + field("guest_limit_reached", "Лимит гостя")
-        + field("basic_info", "Базовая информация")
-        + field("full_info", "Полная информация")
-        + field("basic_contacts", "Базовые контакты")
-        + field("full_contacts", "Полные контакты")
-        + field("music_info", "Музыка")
-        + "<button>Сохранить</button>"
-        + "</form>"
-    )
+    fields = "".join(f"<label>{labels[key]}</label><textarea name='{key}'>{_escape(values.get(key) or '')}</textarea>" for key in keys)
+    body = f"<div class='top'><h2>Контент и настройки текстов</h2></div><section class='card'><form method='post' action='{BASE_PATH}/content/save'>{fields}<p><button>Сохранить</button></p></form></section>"
     return _page("Контент", body)
 
 
 async def content_save(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
-    for key in (
-        "start_text",
-        "guest_limit_reached",
-        "basic_info",
-        "full_info",
-        "basic_contacts",
-        "full_contacts",
-        "music_info",
-    ):
-        value = (data.get(key) or "").strip()
-        await set_setting(db, key, value)
+    for key in ("start_text", "guest_limit_reached", "basic_info", "full_info", "basic_contacts", "full_contacts", "music_info"):
+        await set_setting(db, key, (data.get(key) or "").strip())
     raise web.HTTPFound(f"{BASE_PATH}/content")
 
 
 async def logs_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
-    rows = await list_recent_actions(db, limit=50)
-    table_rows = [
-        (
-            _escape(row.get("created_at")),
-            _escape(row.get("actor_id")),
-            _escape(row.get("action")),
-            _escape(row.get("target_id") or "-"),
-            _escape(row.get("details") or "-"),
-        )
-        for row in rows
-    ]
-    body = _nav() + (
-        "<h2>Логи</h2>"
-        + _table(["Когда", "Actor", "Действие", "Цель", "Детали"], table_rows)
-    )
-    return _page("Логи", body)
-
-
-async def dialogs_page(request: web.Request) -> web.Response:
-    db = await _get_db(request)
-    status = request.query.get("status")
-    dialogs = await list_conversations(db, status, 50)
-    rows = []
-    for dialog in dialogs:
-        user_id = dialog["user_id"]
-        actions = (
-            "<div class='actions'>"
-            f"<form method='post' action='{BASE_PATH}/dialogs/status'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='status' value='active'/>"
-            "<button>Active</button></form>"
-            f"<form method='post' action='{BASE_PATH}/dialogs/status'>"
-            f"<input type='hidden' name='user_id' value='{user_id}'/>"
-            "<input type='hidden' name='status' value='archived'/>"
-            "<button>Archived</button></form>"
-            "</div>"
-        )
-        rows.append(
-            (
-                _escape(user_id),
-                _escape(dialog.get("status")),
-                _escape(dialog.get("last_message_at") or "-"),
-                _escape(dialog.get("username") or "-"),
-                actions,
-            )
-        )
-    body = _nav() + (
-        "<h2>Диалоги</h2>"
-        "<div class='muted'>Фильтр: "
-        f"<a href='{BASE_PATH}/dialogs'>Все</a> | "
-        f"<a href='{BASE_PATH}/dialogs?status=active'>Active</a> | "
-        f"<a href='{BASE_PATH}/dialogs?status=archived'>Archived</a>"
-        "</div>"
-        + _table(["User", "Статус", "Последнее", "Username", "Действия"], rows)
-    )
-    return _page("Диалоги", body)
+    rows = [(_escape(row.get("created_at")), _escape(row.get("actor_id")), _escape(row.get("action")), _escape(row.get("target_id") or "-"), _escape(row.get("details") or "-")) for row in await list_recent_actions(db, limit=100)]
+    return _page("Логи", "<div class='top'><h2>Логи</h2></div>" + _table(["Когда", "Actor", "Действие", "Цель", "Детали"], rows))
 
 
 async def dialogs_status(request: web.Request) -> web.Response:
     db = await _get_db(request)
     config = await _get_config(request)
     data = await request.post()
-    try:
-        user_id = int(data.get("user_id"))
-    except (TypeError, ValueError):
-        raise web.HTTPBadRequest(text="Invalid user_id")
+    user_id = int(data.get("user_id"))
     status = data.get("status")
     if status not in {"active", "archived"}:
         raise web.HTTPBadRequest(text="Invalid status")
     await set_status(db, user_id, status)
     await log_action(db, config.owner_id, f"web_set_dialog_{status}", user_id, None)
-    raise web.HTTPFound(f"{BASE_PATH}/dialogs")
+    raise web.HTTPFound(f"{BASE_PATH}/chat?user_id={user_id}")
 
 
 async def search_page(request: web.Request) -> web.Response:
@@ -690,30 +528,16 @@ async def search_page(request: web.Request) -> web.Response:
     query = request.query.get("q") or ""
     rows = []
     if query:
-        messages = await list_messages_global(db, 50, query)
-        rows = [
-            (
-                _escape(item.get("created_at")),
-                _escape(item.get("user_id")),
-                _escape(item.get("content") or ""),
-            )
-            for item in messages
-        ]
-    body = _nav() + (
-        "<h2>Поиск по сообщениям</h2>"
-        "<form method='get'>"
-        "<input name='q' placeholder='Текст'/>"
-        "<button>Найти</button>"
-        "</form>"
-        + (_table(["Когда", "User", "Контент"], rows) if rows else "")
-    )
+        rows = [(_escape(item.get("created_at")), _escape(item.get("user_id")), _escape(item.get("content") or "")) for item in await list_messages_global(db, 50, query)]
+    body = f"<div class='top'><h2>Поиск по сообщениям</h2></div><form class='toolbar' method='get'><input style='max-width:360px' name='q' value='{_escape(query)}' placeholder='Текст'/><button>Найти</button></form>" + (_table(["Когда", "User", "Контент"], rows) if rows else "")
     return _page("Поиск", body)
 
 
-def create_admin_app(db: Database, config: Config) -> web.Application:
-    app = web.Application()
+def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
+    app = web.Application(client_max_size=64 * 1024**2)
     app["db"] = db
     app["config"] = config
+    app["bot"] = bot
     app["auth_state"] = {"sessions": {}, "failures": {}}
     app.middlewares.append(auth_middleware)
 
@@ -728,6 +552,11 @@ def create_admin_app(db: Database, config: Config) -> web.Application:
     app.router.add_get(f"{BASE_PATH}/", home)
     app.router.add_get(f"{BASE_PATH}/users", users_page)
     app.router.add_post(f"{BASE_PATH}/users/action", users_action)
+    app.router.add_get(f"{BASE_PATH}/users/permissions", user_permissions_page)
+    app.router.add_post(f"{BASE_PATH}/users/permissions", user_permissions_save)
+    app.router.add_get(f"{BASE_PATH}/chat", chat_page)
+    app.router.add_post(f"{BASE_PATH}/chat/send", chat_send)
+    app.router.add_post(f"{BASE_PATH}/dialogs/status", dialogs_status)
     app.router.add_get(f"{BASE_PATH}/requests", requests_page)
     app.router.add_post(f"{BASE_PATH}/requests/action", requests_action)
     app.router.add_get(f"{BASE_PATH}/sections", sections_page)
@@ -738,8 +567,6 @@ def create_admin_app(db: Database, config: Config) -> web.Application:
     app.router.add_get(f"{BASE_PATH}/content", content_page)
     app.router.add_post(f"{BASE_PATH}/content/save", content_save)
     app.router.add_get(f"{BASE_PATH}/logs", logs_page)
-    app.router.add_get(f"{BASE_PATH}/dialogs", dialogs_page)
-    app.router.add_post(f"{BASE_PATH}/dialogs/status", dialogs_status)
+    app.router.add_get(f"{BASE_PATH}/dialogs", chat_page)
     app.router.add_get(f"{BASE_PATH}/search", search_page)
-
     return app

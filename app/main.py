@@ -60,8 +60,8 @@ async def _start_webhook(bot: Bot, dp: Dispatcher, config: Config) -> None:
         await asyncio.sleep(3600)
 
 
-async def _start_admin_server(db: Database, config: Config) -> web.AppRunner:
-    admin_app = create_admin_app(db, config)
+async def _start_admin_server(db: Database, config: Config, bot: Bot) -> web.AppRunner:
+    admin_app = create_admin_app(db, config, bot)
     runner = web.AppRunner(admin_app)
     await runner.setup()
     site = web.TCPSite(
@@ -106,14 +106,14 @@ async def main() -> None:
     dp.update.middleware(BanMiddleware())
     dp.message.middleware(RateLimitMiddleware(config.rate_limit, config.rate_period))
 
+    dp.include_router(admin.router)
     dp.include_router(start.router)
     dp.include_router(user_menu.router)
     dp.include_router(relay.router)
-    dp.include_router(admin.router)
 
     admin_runner: web.AppRunner | None = None
     try:
-        admin_runner = await _start_admin_server(db, config)
+        admin_runner = await _start_admin_server(db, config, bot)
         if config.webhook_url:
             await _start_webhook(bot, dp, config)
         else:

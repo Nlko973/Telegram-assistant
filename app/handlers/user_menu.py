@@ -1,11 +1,23 @@
 from __future__ import annotations
 
 from aiogram import F, Router
+from aiogram.filters import BaseFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from app.keyboards.admin import request_actions
-from app.keyboards.user import main_menu, sections_keyboard
+from app.keyboards.user import (
+    BTN_CONTACTS,
+    BTN_INFO,
+    BTN_MUSIC,
+    BTN_OPEN_DM,
+    BTN_PREMIUM,
+    BTN_REQUEST,
+    BTN_SECTIONS,
+    BTN_WRITE_OWNER,
+    main_menu,
+    sections_keyboard,
+)
 from app.permissions.definitions import Permission, Role
 from app.relay.relay import relay_user_message
 from app.services.permissions import resolve_permissions, user_has_permission
@@ -21,8 +33,15 @@ router = Router()
 REQUEST_TYPE_LABELS = {
     "access": "заявка",
     "premium": "premium доступ",
-    "open_dm": "открыть ЛС",
+    "open_dm": "открытие ЛС",
 }
+
+
+class NonOwnerFilter(BaseFilter):
+    async def __call__(self, message: Message, db_user: dict | None = None) -> bool:
+        if not db_user:
+            return False
+        return Role(db_user["role"]) != Role.OWNER
 
 
 def _pending_request_text(pending: dict) -> str:
@@ -33,46 +52,46 @@ def _pending_request_text(pending: dict) -> str:
     )
 
 
-@router.message(F.text == "ℹ️ Информация")
+@router.message(F.text == BTN_INFO)
 async def handle_info(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_INFO in permissions:
         text = await get_setting(db, "full_info")
-        await message.answer(text or "")
-    elif Permission.CAN_VIEW_BASIC_INFO in permissions:
+        await message.answer(text or "Информация пока не заполнена.")
+    elif Permission.CAN_VIEW_BASIC_INFO in permissions or role == Role.GUEST:
         text = await get_setting(db, "basic_info")
-        await message.answer(text or "")
+        await message.answer(text or "Базовая информация пока не заполнена.")
     else:
         await message.answer("Информация недоступна для вашей роли.")
 
 
-@router.message(F.text == "📇 Контакты")
+@router.message(F.text == BTN_CONTACTS)
 async def handle_contacts(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_FULL_CONTACTS in permissions:
         text = await get_setting(db, "full_contacts")
-        await message.answer(text or "")
+        await message.answer(text or "Контакты пока не заполнены.")
     elif Permission.CAN_VIEW_BASIC_CONTACTS in permissions:
         text = await get_setting(db, "basic_contacts")
-        await message.answer(text or "")
+        await message.answer(text or "Базовые контакты пока не заполнены.")
     else:
         await message.answer("Контакты недоступны для вашей роли.")
 
 
-@router.message(F.text == "🎵 Музыка")
+@router.message(F.text == BTN_MUSIC)
 async def handle_music(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
     if Permission.CAN_VIEW_MUSIC in permissions:
         text = await get_setting(db, "music_info")
-        await message.answer(text or "")
+        await message.answer(text or "Музыка пока не заполнена.")
     else:
         await message.answer("Музыка недоступна для вашей роли.")
 
 
-@router.message(F.text == "🧾 Разделы")
+@router.message(F.text == BTN_SECTIONS)
 async def handle_sections(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
@@ -105,7 +124,7 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
     await callback.answer()
 
 
-@router.message(F.text == "📝 Заявка")
+@router.message(F.text == BTN_REQUEST)
 async def handle_request(message: Message, state: FSMContext, db_user: dict, db) -> None:
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
@@ -116,7 +135,7 @@ async def handle_request(message: Message, state: FSMContext, db_user: dict, db)
     await message.answer("Опишите вашу заявку и цель обращения одним сообщением.")
 
 
-@router.message(F.text == "⭐ Premium доступ")
+@router.message(F.text == BTN_PREMIUM)
 async def handle_premium_request(
     message: Message, state: FSMContext, db_user: dict, db
 ) -> None:
@@ -129,7 +148,7 @@ async def handle_premium_request(
     await message.answer("Кратко опишите, зачем вам Premium-доступ.")
 
 
-@router.message(F.text == "🔓 Открыть ЛС")
+@router.message(F.text == BTN_OPEN_DM)
 async def handle_open_dm_request(
     message: Message, state: FSMContext, db_user: dict, db
 ) -> None:
@@ -169,7 +188,7 @@ async def handle_request_text(
     )
 
 
-@router.message(F.text == "✉️ Написать владельцу")
+@router.message(F.text == BTN_WRITE_OWNER)
 async def handle_write_owner(message: Message, state: FSMContext, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     can_write = await user_has_permission(
@@ -210,7 +229,7 @@ async def handle_user_message(
 
     if role == Role.GUEST and user["guest_messages_sent"] >= 3:
         text = await get_setting(db, "guest_limit_reached")
-        await message.answer(text or "")
+        await message.answer(text or "Лимит сообщений гостя исчерпан.")
         await state.clear()
         return
 
@@ -231,11 +250,9 @@ async def handle_user_message(
     await message.answer("Сообщение доставлено владельцу.")
 
 
-@router.message()
+@router.message(NonOwnerFilter())
 async def handle_fallback(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
-    if role == Role.OWNER:
-        return
     permissions = await resolve_permissions(db, db_user["id"], role)
     await message.answer(
         "Выберите действие в меню ниже.",

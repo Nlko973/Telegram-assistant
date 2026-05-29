@@ -82,6 +82,25 @@ async def get_user(db: Database, user_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+async def ensure_manual_user(db: Database, user_id: int) -> dict:
+    now = utcnow_iso()
+    row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+    if row is None:
+        await db.execute(
+            """
+            INSERT INTO users (id, username, first_name, last_name, role, created_at, last_active_at)
+            VALUES (?, NULL, ?, NULL, ?, ?, ?)
+            """,
+            user_id,
+            f"Chat {user_id}",
+            Role.GUEST.value,
+            now,
+            now,
+        )
+        row = await db.fetchone("SELECT * FROM users WHERE id = ?", user_id)
+    return dict(row)
+
+
 async def list_users(
     db: Database, limit: int = 50, search: str | None = None
 ) -> list[dict]:
