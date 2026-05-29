@@ -19,13 +19,14 @@ from app.services.conversations import list_conversations, set_status, touch_con
 from app.services.messages import list_messages_global, list_user_messages, record_message
 from app.services.permissions import grant_permission, resolve_permissions, revoke_permission
 from app.services.requests import get_request, list_requests, resolve_request
-from app.services.sections import add_section, ensure_default_sections, get_section, list_sections, toggle_section, update_section
+from app.services.sections import add_section, ensure_default_sections, get_section, list_sections, section_access_label, toggle_section, update_section
 from app.services.settings import get_settings, set_setting
 from app.services.users import ban_user, ensure_manual_user, get_user, list_bans, list_users, reset_guest_messages, set_role, unban_user
 
 BASE_PATH = "/admin"
 LOGIN_PATH = f"{BASE_PATH}/login"
 LOGOUT_PATH = f"{BASE_PATH}/logout"
+ICON_URL = "https://cdn-icons-png.flaticon.com/512/306/306047.png"
 
 
 def _client_ip(request: web.Request) -> str:
@@ -81,7 +82,7 @@ def _page(title: str, body: str) -> web.Response:
     :root{color-scheme:light;--bg:#f6f7f9;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d9dee7;--accent:#1f7a5c;--danger:#b42318;--soft:#eef6f3}
     *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
     a{color:var(--accent);text-decoration:none} .layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
-    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh} nav h1{font-size:18px;margin:0 0 18px}
+    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px}
     nav a{display:block;color:#dbe3ea;padding:10px 12px;border-radius:8px;margin:3px 0} nav a:hover{background:#202a35;color:#fff}
     main{padding:24px;max-width:1280px;width:100%}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px}
     h2{font-size:24px;margin:0} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
@@ -95,7 +96,7 @@ def _page(title: str, body: str) -> web.Response:
     @media(max-width:800px){.layout{grid-template-columns:1fr}nav{height:auto;position:static}.grid,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:100%}}
     """
     nav = (
-        "<nav><h1>Niko Gate</h1>"
+        f"<nav><h1><img src='{ICON_URL}' alt=''/>Niko Gate</h1>"
         f"<a href='{BASE_PATH}/'>Обзор</a>"
         f"<a href='{BASE_PATH}/chat'>Чат</a>"
         f"<a href='{BASE_PATH}/users'>Пользователи</a>"
@@ -108,7 +109,7 @@ def _page(title: str, body: str) -> web.Response:
         "</nav>"
     )
     return web.Response(
-        text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{_escape(title)}</title><style>{css}</style></head><body><div class='layout'>{nav}<main>{body}</main></div></body></html>",
+        text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>{_escape(title)}</title><style>{css}</style></head><body><div class='layout'>{nav}<main>{body}</main></div></body></html>",
         content_type="text/html",
     )
 
@@ -145,13 +146,13 @@ async def login_page(request: web.Request, message: str | None = None) -> web.Re
     notice = f"<p class='muted'>Слишком много попыток. Подождите {remaining} сек.</p>" if blocked else (f"<p class='muted'>{_escape(message)}</p>" if message else "")
     body = (
         "<section class='card' style='max-width:420px;margin:8vh auto'>"
-        "<h2>Вход в админ-панель</h2>"
+        f"<h2 style='display:flex;align-items:center;gap:10px'><img src='{ICON_URL}' alt='' style='width:34px;height:34px'/>Вход в админ-панель</h2>"
         f"{notice}<form method='post' action='{LOGIN_PATH}'>"
         "<p><input name='username' placeholder='Логин' required/></p>"
         "<p><input name='password' type='password' placeholder='Пароль' required/></p>"
         "<button>Войти</button></form></section>"
     )
-    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Вход</title></head><body>{body}</body></html>", content_type="text/html")
+    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>Вход</title></head><body>{body}</body></html>", content_type="text/html")
 
 
 async def login_submit(request: web.Request) -> web.Response:
@@ -446,9 +447,22 @@ async def sections_page(request: web.Request) -> web.Response:
     for section in sections:
         sec_id = section["id"]
         actions = f"<a class='button secondary' href='{BASE_PATH}/sections/edit?section_id={sec_id}'>Изменить</a> <form class='inline' method='post' action='{BASE_PATH}/sections/toggle'><input type='hidden' name='section_id' value='{sec_id}'/><input type='hidden' name='is_active' value='{'0' if section['is_active'] else '1'}'/><button>{'Отключить' if section['is_active'] else 'Включить'}</button></form>"
-        rows.append((_escape(sec_id), _escape(section.get("title")), "да" if section.get("is_premium") else "нет", "да" if section.get("is_active") else "нет", actions))
-    add_form = f"<section class='card'><h3>Новый раздел</h3><form method='post' action='{BASE_PATH}/sections/add'><p><input name='title' placeholder='Название' required/></p><p><textarea name='content' placeholder='Контент'></textarea></p><p><label><input style='width:auto' type='checkbox' name='is_premium'/> Premium</label></p><button>Добавить</button></form></section>"
-    body = "<div class='top'><h2>Разделы</h2></div>" + _table(["ID", "Название", "Premium", "Активен", "Действия"], rows) + add_form
+        rows.append((
+            _escape(sec_id),
+            _escape(section.get("title")),
+            _escape(section_access_label(section.get("access_role"))),
+            "да" if section.get("is_active") else "нет",
+            actions,
+        ))
+    role_select = (
+        "<select name='access_role'>"
+        "<option value='guest'>Guest и выше</option>"
+        "<option value='approved'>Approved и выше</option>"
+        "<option value='premium'>Premium и владелец</option>"
+        "</select>"
+    )
+    add_form = f"<section class='card'><h3>Новый раздел</h3><form method='post' action='{BASE_PATH}/sections/add'><p><input name='title' placeholder='Название' required/></p><p><textarea name='content' placeholder='Контент'></textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Добавить</button></form></section>"
+    body = "<div class='top'><h2>Разделы</h2></div>" + _table(["ID", "Название", "Доступ", "Активен", "Действия"], rows) + add_form
     return _page("Разделы", body)
 
 
@@ -458,7 +472,7 @@ async def sections_add(request: web.Request) -> web.Response:
     title = (data.get("title") or "").strip()
     if not title:
         raise web.HTTPBadRequest(text="Title required")
-    await add_section(db, title, (data.get("content") or "").strip(), data.get("is_premium") == "on")
+    await add_section(db, title, (data.get("content") or "").strip(), data.get("access_role") or "guest")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
@@ -468,14 +482,22 @@ async def sections_edit(request: web.Request) -> web.Response:
     section = await get_section(db, sec_id)
     if not section:
         raise web.HTTPNotFound(text="Section not found")
-    body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><p><label><input style='width:auto' type='checkbox' name='is_premium' {'checked' if section.get('is_premium') else ''}/> Premium</label></p><button>Сохранить</button></form></section>"
+    access_role = section.get("access_role") or ("premium" if section.get("is_premium") else "guest")
+    role_select = (
+        "<select name='access_role'>"
+        f"<option value='guest' {'selected' if access_role == 'guest' else ''}>Guest и выше</option>"
+        f"<option value='approved' {'selected' if access_role == 'approved' else ''}>Approved и выше</option>"
+        f"<option value='premium' {'selected' if access_role == 'premium' else ''}>Premium и владелец</option>"
+        "</select>"
+    )
+    body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Сохранить</button></form></section>"
     return _page("Редактировать раздел", body)
 
 
 async def sections_update(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
-    await update_section(db, int(data.get("section_id")), (data.get("title") or "").strip(), (data.get("content") or "").strip(), data.get("is_premium") == "on")
+    await update_section(db, int(data.get("section_id")), (data.get("title") or "").strip(), (data.get("content") or "").strip(), data.get("access_role") or "guest")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
@@ -489,10 +511,24 @@ async def sections_toggle(request: web.Request) -> web.Response:
 async def content_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
     keys = ["start_text", "guest_limit_reached", "basic_info", "full_info", "basic_contacts", "full_contacts", "music_info"]
-    labels = {"start_text": "Приветствие", "guest_limit_reached": "Лимит гостя", "basic_info": "Базовая информация", "full_info": "Полная информация", "basic_contacts": "Базовые контакты", "full_contacts": "Полные контакты", "music_info": "Музыка"}
+    labels = {
+        "start_text": "Приветствие (все роли)",
+        "guest_limit_reached": "Лимит гостя (Guest)",
+        "basic_info": "Базовая информация (Guest, Approved, Premium, Owner)",
+        "full_info": "Полная информация (Premium, Owner)",
+        "basic_contacts": "Базовые контакты (Approved, Premium, Owner)",
+        "full_contacts": "Полные контакты (Premium, Owner)",
+        "music_info": "Музыка (Premium, Owner)",
+    }
     values = await get_settings(db, keys)
     fields = "".join(f"<label>{labels[key]}</label><textarea name='{key}'>{_escape(values.get(key) or '')}</textarea>" for key in keys)
-    body = f"<div class='top'><h2>Контент и настройки текстов</h2></div><section class='card'><form method='post' action='{BASE_PATH}/content/save'>{fields}<p><button>Сохранить</button></p></form></section>"
+    role_hint = (
+        "<section class='card'><h3>Доступ по ролям</h3>"
+        "<p class='muted'>Базовая информация показывается гостям и всем старшим ролям. "
+        "Полная информация, полные контакты и музыка доступны Premium и владельцу. "
+        "Базовые контакты доступны Approved и выше.</p></section>"
+    )
+    body = f"<div class='top'><h2>Контент и настройки текстов</h2></div>{role_hint}<section class='card'><form method='post' action='{BASE_PATH}/content/save'>{fields}<p><button>Сохранить</button></p></form></section>"
     return _page("Контент", body)
 
 

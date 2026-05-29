@@ -22,7 +22,7 @@ from app.permissions.definitions import Permission, Role
 from app.relay.relay import relay_user_message
 from app.services.permissions import resolve_permissions, user_has_permission
 from app.services.requests import create_request, get_pending_request_for_user
-from app.services.sections import get_section, list_sections
+from app.services.sections import can_role_access_section, get_section, list_sections
 from app.services.settings import get_setting
 from app.services.users import get_user
 from app.states.user import UserStates
@@ -95,9 +95,9 @@ async def handle_music(message: Message, db_user: dict, db) -> None:
 async def handle_sections(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
-    sections = await list_sections(db)
-    if Permission.CAN_ACCESS_PRIVATE_SECTIONS not in permissions:
-        sections = [s for s in sections if not s["is_premium"]]
+    sections = [
+        section for section in await list_sections(db) if can_role_access_section(role, section)
+    ]
 
     if not sections:
         await message.answer("Доступных разделов пока нет.")
@@ -116,8 +116,8 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
 
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
-    if section["is_premium"] and Permission.CAN_ACCESS_PRIVATE_SECTIONS not in permissions:
-        await callback.answer("Раздел доступен только Premium.", show_alert=True)
+    if not can_role_access_section(role, section):
+        await callback.answer("Раздел недоступен для вашей роли.", show_alert=True)
         return
 
     await callback.message.answer(f"<b>{section['title']}</b>\n{section['content']}")
@@ -132,7 +132,7 @@ async def handle_request(message: Message, state: FSMContext, db_user: dict, db)
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="access")
-    await message.answer("Опишите вашу заявку и цель обращения одним сообщением.")
+    await message.answer("Опишите вашу заявку и цель обращения одним сообщением. Для отмены напишите: Отмена.")
 
 
 @router.message(F.text == BTN_PREMIUM)
@@ -145,7 +145,7 @@ async def handle_premium_request(
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="premium")
-    await message.answer("Кратко опишите, зачем вам Premium-доступ.")
+    await message.answer("Кратко опишите, зачем вам Premium-доступ. Для отмены напишите: Отмена.")
 
 
 @router.message(F.text == BTN_OPEN_DM)
@@ -158,7 +158,7 @@ async def handle_open_dm_request(
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="open_dm")
-    await message.answer("Укажите причину запроса открытия ЛС владельца.")
+    await message.answer("Укажите причину запроса открытия ЛС владельца. Для отмены напишите: Отмена.")
 
 
 @router.message(UserStates.waiting_request_text)
@@ -199,7 +199,7 @@ async def handle_write_owner(message: Message, state: FSMContext, db_user: dict,
         return
 
     await state.set_state(UserStates.waiting_message)
-    await message.answer("Напишите сообщение владельцу следующим сообщением.")
+    await message.answer("Напишите сообщение владельцу следующим сообщением. Для отмены напишите: Отмена.")
 
 
 @router.message(UserStates.waiting_message)

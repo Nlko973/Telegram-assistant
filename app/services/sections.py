@@ -1,13 +1,48 @@
 from __future__ import annotations
 
 from app.database.db import Database
+from app.permissions.definitions import Role
 from app.utils.time import utcnow_iso
 
 
+SECTION_ACCESS_ROLES = ("guest", "approved", "premium")
+ROLE_LEVELS = {
+    Role.GUEST: 0,
+    Role.APPROVED: 1,
+    Role.PREMIUM: 2,
+    Role.OWNER: 3,
+}
+
 DEFAULT_SECTIONS = [
-    ("Базовые ссылки", "Пример базового раздела.", 0),
-    ("Приватный раздел", "Пример приватного раздела.", 1),
+    ("Базовые ссылки", "Пример базового раздела.", "guest"),
+    ("Раздел для Approved", "Пример раздела для approved-пользователей.", "approved"),
+    ("Приватный раздел", "Пример приватного раздела.", "premium"),
 ]
+
+
+def normalize_access_role(access_role: str | None, is_premium: bool = False) -> str:
+    if is_premium:
+        return "premium"
+    if access_role in SECTION_ACCESS_ROLES:
+        return access_role
+    return "guest"
+
+
+def section_access_label(access_role: str | None) -> str:
+    labels = {
+        "guest": "Guest и выше",
+        "approved": "Approved и выше",
+        "premium": "Premium и владелец",
+    }
+    return labels.get(normalize_access_role(access_role), labels["guest"])
+
+
+def can_role_access_section(role: Role, section: dict) -> bool:
+    access_role = normalize_access_role(
+        section.get("access_role"), bool(section.get("is_premium"))
+    )
+    required_role = Role.PREMIUM if access_role == "premium" else Role(access_role)
+    return ROLE_LEVELS.get(role, -1) >= ROLE_LEVELS.get(required_role, 0)
 
 
 async def ensure_default_sections(db: Database) -> None:
@@ -17,10 +52,13 @@ async def ensure_default_sections(db: Database) -> None:
     now = utcnow_iso()
     await db.executemany(
         """
-        INSERT INTO sections (title, content, is_premium, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, 1, ?, ?)
+        INSERT INTO sections (title, content, is_premium, access_role, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
         """,
-        [(title, content, premium, now, now) for title, content, premium in DEFAULT_SECTIONS],
+        [
+            (title, content, 1 if access_role == "premium" else 0, access_role, now, now)
+            for title, content, access_role in DEFAULT_SECTIONS
+        ],
     )
 
 
@@ -40,34 +78,38 @@ async def get_section(db: Database, section_id: int) -> dict | None:
 
 
 async def add_section(
-    db: Database, title: str, content: str, is_premium: bool
+    db: Database, title: str, content: str, access_role: str
 ) -> None:
+    access_role = normalize_access_role(access_role)
     now = utcnow_iso()
     await db.execute(
         """
-        INSERT INTO sections (title, content, is_premium, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, 1, ?, ?)
+        INSERT INTO sections (title, content, is_premium, access_role, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
         """,
         title,
         content,
-        1 if is_premium else 0,
+        1 if access_role == "premium" else 0,
+        access_role,
         now,
         now,
     )
 
 
 async def update_section(
-    db: Database, section_id: int, title: str, content: str, is_premium: bool
+    db: Database, section_id: int, title: str, content: str, access_role: str
 ) -> None:
+    access_role = normalize_access_role(access_role)
     await db.execute(
         """
         UPDATE sections
-        SET title = ?, content = ?, is_premium = ?, updated_at = ?
+        SET title = ?, content = ?, is_premium = ?, access_role = ?, updated_at = ?
         WHERE id = ?
         """,
         title,
         content,
-        1 if is_premium else 0,
+        1 if access_role == "premium" else 0,
+        access_role,
         utcnow_iso(),
         section_id,
     )

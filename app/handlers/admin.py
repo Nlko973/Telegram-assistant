@@ -50,6 +50,15 @@ def _is_owner(db_user: dict | None) -> bool:
         return False
 
 
+@router.message(F.text.in_({"отмена", "Отмена"}))
+async def handle_admin_cancel(message: Message, state: FSMContext) -> None:
+    if await state.get_state():
+        await state.clear()
+        await message.answer("Действие отменено.")
+    else:
+        await message.answer("Нет активного действия для отмены.")
+
+
 @router.message(Command("admin"))
 async def handle_admin(message: Message, db_user: dict) -> None:
     if not _is_owner(db_user):
@@ -215,7 +224,7 @@ async def handle_admin_users(callback: CallbackQuery, state: FSMContext, db_user
         await callback.answer("Недостаточно прав.", show_alert=True)
         return
     await state.set_state(AdminStates.waiting_user_id)
-    await callback.message.answer("Введите Telegram ID пользователя.")
+    await callback.message.answer("Введите Telegram ID пользователя. Для отмены напишите: Отмена.")
     await callback.answer()
 
 
@@ -292,7 +301,7 @@ async def handle_user_action(
     elif action == "message":
         await state.set_state(AdminStates.waiting_reply_message)
         await state.update_data(target_user_id=user_id)
-        await callback.message.answer("Напишите сообщение пользователю следующим сообщением.")
+        await callback.message.answer("Напишите сообщение пользователю следующим сообщением. Для отмены напишите: Отмена.")
 
     await callback.answer()
 
@@ -365,7 +374,7 @@ async def handle_request_action(
     elif action == "reply":
         await state.set_state(AdminStates.waiting_reply_message)
         await state.update_data(target_user_id=user_id)
-        await callback.message.answer("Напишите сообщение пользователю следующим сообщением.")
+        await callback.message.answer("Напишите сообщение пользователю следующим сообщением. Для отмены напишите: Отмена.")
 
     await callback.answer()
 
@@ -391,7 +400,7 @@ async def handle_section_add(callback: CallbackQuery, state: FSMContext, db_user
         return
     await state.set_state(AdminStates.waiting_section_title)
     await state.update_data(section_action="add")
-    await callback.message.answer("Введите название нового раздела.")
+    await callback.message.answer("Введите название нового раздела. Для отмены напишите: Отмена.")
     await callback.answer()
 
 
@@ -420,7 +429,7 @@ async def handle_section_update(callback: CallbackQuery, state: FSMContext, db_u
     _, _, section_id_raw = callback.data.split(":")
     await state.set_state(AdminStates.waiting_section_title)
     await state.update_data(section_action="update", section_id=int(section_id_raw))
-    await callback.message.answer("Введите новое название раздела.")
+    await callback.message.answer("Введите новое название раздела. Для отмены напишите: Отмена.")
     await callback.answer()
 
 
@@ -455,7 +464,7 @@ async def handle_section_title(
         return
     await state.update_data(section_title=message.text.strip())
     await state.set_state(AdminStates.waiting_section_content)
-    await message.answer("Введите текст раздела.")
+    await message.answer("Введите текст раздела. Для отмены напишите: Отмена.")
 
 
 @router.message(AdminStates.waiting_section_content)
@@ -470,7 +479,7 @@ async def handle_section_content(
         return
     await state.update_data(section_content=message.text.strip())
     await state.set_state(AdminStates.waiting_section_premium)
-    await message.answer("Premium-раздел? Ответьте 'да' или 'нет'.")
+    await message.answer("Premium-раздел? Ответьте 'да' или 'нет'. Для отмены напишите: Отмена.")
 
 
 @router.message(AdminStates.waiting_section_premium)
@@ -482,13 +491,13 @@ async def handle_section_premium(
         return
 
     if not message.text:
-        await message.answer("Нужен ответ 'да' или 'нет'.")
+        await message.answer("Нужен ответ 'да' или 'нет'. Для отмены напишите: Отмена.")
         return
     answer = message.text.strip().lower()
     if answer not in {"да", "нет", "yes", "no", "y", "n"}:
-        await message.answer("Ответьте 'да' или 'нет'.")
+        await message.answer("Ответьте 'да' или 'нет'. Для отмены напишите: Отмена.")
         return
-    is_premium = answer in {"да", "yes", "y"}
+    access_role = "premium" if answer in {"да", "yes", "y"} else "guest"
     data = await state.get_data()
     title = data.get("section_title", "Без названия")
     content_text = data.get("section_content", "")
@@ -496,11 +505,11 @@ async def handle_section_premium(
     section_id = data.get("section_id")
 
     if action == "update" and section_id:
-        await update_section(db, section_id, title, content_text, is_premium)
+        await update_section(db, section_id, title, content_text, access_role)
         await log_action(db, db_user["id"], "update_section", section_id, title)
         await message.answer("Раздел обновлен.")
     else:
-        await add_section(db, title, content_text, is_premium)
+        await add_section(db, title, content_text, access_role)
         await log_action(db, db_user["id"], "add_section", None, title)
         await message.answer("Раздел добавлен.")
 

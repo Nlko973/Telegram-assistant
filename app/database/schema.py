@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS sections (
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     is_premium INTEGER NOT NULL DEFAULT 0,
+    access_role TEXT NOT NULL DEFAULT 'guest',
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL

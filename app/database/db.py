@@ -28,7 +28,19 @@ class Database:
 
     async def init_schema(self) -> None:
         await self.connection.executescript(SCHEMA_SQL)
+        await self._migrate_schema()
         await self.connection.commit()
+
+    async def _migrate_schema(self) -> None:
+        async with self.connection.execute("PRAGMA table_info(sections)") as cursor:
+            columns = {row["name"] for row in await cursor.fetchall()}
+        if "access_role" not in columns:
+            await self.connection.execute(
+                "ALTER TABLE sections ADD COLUMN access_role TEXT NOT NULL DEFAULT 'guest'"
+            )
+            await self.connection.execute(
+                "UPDATE sections SET access_role = CASE WHEN is_premium = 1 THEN 'premium' ELSE 'guest' END"
+            )
 
     async def execute(self, query: str, *params: object) -> None:
         await self.connection.execute(query, params)
