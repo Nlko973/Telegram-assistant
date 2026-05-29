@@ -115,10 +115,13 @@ async def handle_sections(message: Message, db_user: dict, db) -> None:
         )
         return
 
-    await message.answer(">^<", reply_markup=reply_markup)
+    await message.answer(
+        ">^<",
+        reply_markup=reply_markup
+    )
 
     await message.answer(
-        "Выберите раздел:",
+        "Доступные разделы:",
         reply_markup=sections_keyboard(sections)
     )
 
