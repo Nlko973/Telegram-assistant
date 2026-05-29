@@ -30,6 +30,12 @@ from app.states.user import UserStates
 
 router = Router()
 
+async def get_updated_menu(db, user_id: int):
+    user = await get_user(db, user_id)
+    role = Role(user["role"])
+    permissions = await resolve_permissions(db, user_id, role)
+    return main_menu(role, permissions), role, permissions
+
 REQUEST_TYPE_LABELS = {
     "access": "заявка",
     "premium": "premium доступ",
@@ -54,53 +60,49 @@ def _pending_request_text(pending: dict) -> str:
 
 @router.message(F.text == BTN_INFO)
 async def handle_info(message: Message, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     if Permission.CAN_VIEW_FULL_INFO in permissions:
         text = await get_setting(db, "full_info")
-        await message.answer(text or "Информация пока не заполнена.")
+        await message.answer(text or "Информация пока не заполнена.", reply_markup=reply_markup)
     elif Permission.CAN_VIEW_BASIC_INFO in permissions or role == Role.GUEST:
         text = await get_setting(db, "basic_info")
-        await message.answer(text or "Базовая информация пока не заполнена.")
+        await message.answer(text or "Базовая информация пока не заполнена.", reply_markup=reply_markup)
     else:
-        await message.answer("Информация недоступна для вашей роли.")
+        await message.answer("Информация недоступна для вашей роли.", reply_markup=reply_markup)
 
 
 @router.message(F.text == BTN_CONTACTS)
 async def handle_contacts(message: Message, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     if Permission.CAN_VIEW_FULL_CONTACTS in permissions:
         text = await get_setting(db, "full_contacts")
-        await message.answer(text or "Контакты пока не заполнены.")
+        await message.answer(text or "Контакты пока не заполнены.", reply_markup=reply_markup)
     elif Permission.CAN_VIEW_BASIC_CONTACTS in permissions:
         text = await get_setting(db, "basic_contacts")
-        await message.answer(text or "Базовые контакты пока не заполнены.")
+        await message.answer(text or "Базовые контакты пока не заполнены.", reply_markup=reply_markup)
     else:
-        await message.answer("Контакты недоступны для вашей роли.")
+        await message.answer("Контакты недоступны для вашей роли.", reply_markup=reply_markup)
 
 
 @router.message(F.text == BTN_MUSIC)
 async def handle_music(message: Message, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     if Permission.CAN_VIEW_MUSIC in permissions:
         text = await get_setting(db, "music_info")
-        await message.answer(text or "Музыка пока не заполнена.")
+        await message.answer(text or "Музыка пока не заполнена.", reply_markup=reply_markup)
     else:
-        await message.answer("Музыка недоступна для вашей роли.")
+        await message.answer("Музыка недоступна для вашей роли.", reply_markup=reply_markup)
 
 
 @router.message(F.text == BTN_SECTIONS)
 async def handle_sections(message: Message, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     sections = [
         section for section in await list_sections(db) if can_role_access_section(role, section)
     ]
 
     if not sections:
-        await message.answer("Доступных разделов пока нет.")
+        await message.answer("Доступных разделов пока нет.", reply_markup=reply_markup)
         return
 
     await message.answer("Выберите раздел:", reply_markup=sections_keyboard(sections))
@@ -114,13 +116,12 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
         await callback.answer("Раздел недоступен.", show_alert=True)
         return
 
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     if not can_role_access_section(role, section):
         await callback.answer("Раздел недоступен для вашей роли.", show_alert=True)
         return
 
-    await callback.message.answer(f"<b>{section['title']}</b>\n{section['content']}")
+    await callback.message.answer(f"<b>{section['title']}</b>\n{section['content']}", reply_markup=reply_markup)
     await callback.answer()
 
 
@@ -128,24 +129,25 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
 async def handle_request(message: Message, state: FSMContext, db_user: dict, db) -> None:
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
-        await message.answer(_pending_request_text(pending))
+        await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="access")
-    await message.answer("Опишите вашу заявку и цель обращения одним сообщением. Для отмены напишите: Отмена.")
+    await message.answer("Опишите вашу заявку и цель обращения одним сообщением. Для отмены напишите: Отмена.", reply_markup=reply_markup)
 
 
 @router.message(F.text == BTN_PREMIUM)
 async def handle_premium_request(
     message: Message, state: FSMContext, db_user: dict, db
 ) -> None:
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
-        await message.answer(_pending_request_text(pending))
+        await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="premium")
-    await message.answer("Кратко опишите, зачем вам Premium-доступ. Для отмены напишите: Отмена.")
+    await message.answer("Кратко опишите, зачем вам Premium-доступ. Для отмены напишите: Отмена.", reply_markup=reply_markup)
 
 
 @router.message(F.text == BTN_OPEN_DM)
@@ -154,11 +156,11 @@ async def handle_open_dm_request(
 ) -> None:
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
-        await message.answer(_pending_request_text(pending))
+        await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
         return
     await state.set_state(UserStates.waiting_request_text)
     await state.update_data(request_type="open_dm")
-    await message.answer("Укажите причину запроса открытия ЛС владельца. Для отмены напишите: Отмена.")
+    await message.answer("Укажите причину запроса открытия ЛС владельца. Для отмены напишите: Отмена.", reply_markup=reply_markup)
 
 
 @router.message(UserStates.waiting_request_text)
@@ -168,16 +170,16 @@ async def handle_request_text(
     data = await state.get_data()
     request_type = data.get("request_type", "access")
     if not message.text:
-        await message.answer("Нужен текст заявки.")
+        await message.answer("Нужен текст заявки.", reply_markup=reply_markup)
         return
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
         await state.clear()
-        await message.answer(_pending_request_text(pending))
+        await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
         return
     request_id = await create_request(db, db_user["id"], request_type, message.text)
     await state.clear()
-    await message.answer("Заявка отправлена. Ожидайте ответа владельца.")
+    await message.answer("Заявка отправлена. Ожидайте ответа владельца.", reply_markup=reply_markup)
     await bot.send_message(
         config.owner_id,
         f"Новая заявка #{request_id}\n"
@@ -190,16 +192,16 @@ async def handle_request_text(
 
 @router.message(F.text == BTN_WRITE_OWNER)
 async def handle_write_owner(message: Message, state: FSMContext, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     can_write = await user_has_permission(
         db, db_user["id"], role, Permission.CAN_WRITE_MESSAGES
     )
     if not can_write:
-        await message.answer("Для вашей роли отправка сообщений недоступна.")
+        await message.answer("Для вашей роли отправка сообщений недоступна.", reply_markup=reply_markup)
         return
 
     await state.set_state(UserStates.waiting_message)
-    await message.answer("Напишите сообщение владельцу следующим сообщением. Для отмены напишите: Отмена.")
+    await message.answer("Напишите сообщение владельцу следующим сообщением. Для отмены напишите: Отмена.", reply_markup=reply_markup)
 
 
 @router.message(UserStates.waiting_message)
@@ -213,7 +215,7 @@ async def handle_user_message(
 ) -> None:
     user = await get_user(db, db_user["id"])
     if not user:
-        await message.answer("Не удалось определить пользователя.")
+        await message.answer("Не удалось определить пользователя.", reply_markup=reply_markup)
         await state.clear()
         return
 
@@ -223,18 +225,18 @@ async def handle_user_message(
         db, user["id"], role, Permission.CAN_WRITE_MESSAGES
     )
     if not can_write:
-        await message.answer("Отправка сообщений недоступна.")
+        await message.answer("Отправка сообщений недоступна.", reply_markup=reply_markup)
         await state.clear()
         return
 
     if role == Role.GUEST and user["guest_messages_sent"] >= 3:
         text = await get_setting(db, "guest_limit_reached")
-        await message.answer(text or "Лимит сообщений гостя исчерпан.")
+        await message.answer(text or "Лимит сообщений гостя исчерпан.", reply_markup=reply_markup)
         await state.clear()
         return
 
     if message.content_type != "text" and Permission.CAN_SEND_MEDIA not in permissions:
-        await message.answer("Для вашей роли доступна только отправка текста.")
+        await message.answer("Для вашей роли доступна только отправка текста.", reply_markup=reply_markup)
         await state.clear()
         return
 
@@ -247,14 +249,13 @@ async def handle_user_message(
         record_guest=role == Role.GUEST,
     )
     await state.clear()
-    await message.answer("Сообщение доставлено владельцу.")
+    await message.answer("Сообщение доставлено владельцу.", reply_markup=reply_markup)
 
 
 @router.message(NonOwnerFilter())
 async def handle_fallback(message: Message, db_user: dict, db) -> None:
-    role = Role(db_user["role"])
-    permissions = await resolve_permissions(db, db_user["id"], role)
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     await message.answer(
         "Выберите действие в меню ниже.",
-        reply_markup=main_menu(role, permissions),
+        reply_markup=reply_markup,
     )
