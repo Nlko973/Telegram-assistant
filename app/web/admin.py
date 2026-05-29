@@ -550,10 +550,14 @@ async def dialogs_status(request: web.Request) -> web.Response:
     db = await _get_db(request)
     config = await _get_config(request)
     data = await request.post()
-    user_id = int(data.get("user_id"))
+    try:
+        user_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid user_id")
     status = data.get("status")
     if status not in {"active", "archived"}:
         raise web.HTTPBadRequest(text="Invalid status")
+    await ensure_manual_user(db, user_id)
     await set_status(db, user_id, status)
     await log_action(db, config.owner_id, f"web_set_dialog_{status}", user_id, None)
     raise web.HTTPFound(f"{BASE_PATH}/chat?user_id={user_id}")
