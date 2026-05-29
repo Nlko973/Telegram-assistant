@@ -117,18 +117,14 @@ async def handle_sections(message: Message, db_user: dict, db) -> None:
 
     await message.answer(
         "Выберите раздел:",
+        reply_markup=reply_markup
+    )
+
+    await message.answer(
+        "Доступные разделы:",
         reply_markup=sections_keyboard(sections)
     )
 
-    await message.answer(
-        "‎",
-        reply_markup=ReplyKeyboardRemove()
-    )
-
-    await message.answer(
-        "‎",
-        reply_markup=reply_markup
-    )
 
 
 @router.callback_query(F.data.startswith("u_section:"))
