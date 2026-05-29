@@ -56,12 +56,17 @@ def _pending_request_text(pending: dict) -> str:
 async def handle_info(message: Message, db_user: dict, db) -> None:
     role = Role(db_user["role"])
     permissions = await resolve_permissions(db, db_user["id"], role)
+
     if Permission.CAN_VIEW_FULL_INFO in permissions:
         text = await get_setting(db, "full_info")
-        await message.answer(text or "Информация пока не заполнена.")
+        text = str(text).strip() if text else "Информация пока не заполнена."
+        await message.answer(text)
+
     elif Permission.CAN_VIEW_BASIC_INFO in permissions or role == Role.GUEST:
         text = await get_setting(db, "basic_info")
-        await message.answer(text or "Базовая информация пока не заполнена.")
+        text = str(text).strip() if text else "Базовая информация пока не заполнена."
+        await message.answer(text)
+
     else:
         await message.answer("Информация недоступна для вашей роли.")
 
