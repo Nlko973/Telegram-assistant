@@ -637,6 +637,8 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_get(LOGOUT_PATH, logout)
     app.router.add_get(f"{BASE_PATH}/", home)
     app.router.add_get(f"{BASE_PATH}/users", users_page)
+    app.router.add_get(f"{BASE_PATH}/users/edit", user_edit_page)
+    app.router.add_post(f"{BASE_PATH}/users/edit", user_edit_save)
     app.router.add_post(f"{BASE_PATH}/users/action", users_action)
     app.router.add_get(f"{BASE_PATH}/users/permissions", user_permissions_page)
     app.router.add_post(f"{BASE_PATH}/users/permissions", user_permissions_save)
