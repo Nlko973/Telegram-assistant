@@ -80,20 +80,21 @@ def _session_valid(state: dict, token: str | None, ip: str) -> bool:
 def _page(title: str, body: str) -> web.Response:
     css = """
     :root{color-scheme:light;--bg:#f6f7f9;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d9dee7;--accent:#1f7a5c;--danger:#b42318;--soft:#eef6f3}
-    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
+    *{box-sizing:border-box} html{overflow-x:hidden} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif;overflow-x:hidden}
     a{color:var(--accent);text-decoration:none} .layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
-    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px}
-    nav a{display:block;color:#dbe3ea;padding:10px 12px;border-radius:8px;margin:3px 0} nav a:hover{background:#202a35;color:#fff}
-    main{padding:24px;max-width:1280px;width:100%}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px}
-    h2{font-size:24px;margin:0} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
+    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh;overflow:auto} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px;white-space:nowrap} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px;flex:0 0 auto}
+    nav a{display:block;color:#dbe3ea;padding:10px 12px;border-radius:8px;margin:3px 0;white-space:nowrap} nav a:hover{background:#202a35;color:#fff}
+    main{padding:24px;max-width:1280px;width:100%;min-width:0}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
+    h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
     .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}.stat{font-size:26px;font-weight:700;margin-top:4px}
-    table{border-collapse:separate;border-spacing:0;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:#eef1f5;font-size:12px;text-transform:uppercase;color:#475467}tr:last-child td{border-bottom:0}
-    input,textarea,select{width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:var(--text)}textarea{min-height:110px;resize:vertical}
-    button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-block}button.secondary,.button.secondary{background:#e9edf2;color:#202a35}
-    button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}
-    .split{display:grid;grid-template-columns:320px 1fr;gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:75%;padding:10px 12px;border-radius:8px;background:#edf2f7}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid #c8e3d8}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
-    @media(max-width:800px){.layout{grid-template-columns:1fr}nav{height:auto;position:static}.grid,.split{grid-template-columns:1fr}main{padding:16px}.msg{max-width:100%}}
+    .table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);-webkit-overflow-scrolling:touch}table{border-collapse:separate;border-spacing:0;width:100%;min-width:720px;background:var(--panel)}
+    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eef1f5;font-size:12px;text-transform:uppercase;color:#475467;white-space:nowrap}tr:last-child td{border-bottom:0}
+    input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
+    button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:38px;text-align:center}button.secondary,.button.secondary{background:#e9edf2;color:#202a35}
+    button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}.toolbar>*{max-width:100%}
+    .split{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:min(75%,720px);padding:10px 12px;border-radius:8px;background:#edf2f7;overflow-wrap:anywhere}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid #c8e3d8}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
+    @media(max-width:1100px){.layout{grid-template-columns:1fr}nav{height:auto;position:static;display:flex;align-items:center;gap:6px;overflow-x:auto;padding:12px 14px}nav h1{margin:0 10px 0 0}nav a{display:inline-flex;margin:0}.grid{grid-template-columns:repeat(2,minmax(150px,1fr))}.split{grid-template-columns:1fr}}
+    @media(max-width:640px){body{font-size:13px}nav{align-items:flex-start}nav h1{position:sticky;left:0;background:#121820;padding-right:8px}main{padding:14px}.top{align-items:flex-start}.top .button,.toolbar button,.toolbar .button{width:100%}.grid{grid-template-columns:1fr}.card{padding:12px}.toolbar{align-items:stretch}.toolbar input,.toolbar select,.toolbar input[type=file]{flex:1 1 100%;max-width:none!important}.msg{max-width:100%}h2{font-size:21px}table{min-width:640px}}
     """
     nav = (
         f"<nav><h1><img src='{ICON_URL}' alt=''/>Niko Gate</h1>"
@@ -117,7 +118,7 @@ def _page(title: str, body: str) -> web.Response:
 def _table(headers: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
     head = "".join(f"<th>{_escape(h)}</th>" for h in headers)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    return f"<div class='table-wrap'><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
 
 
 async def _get_db(request: web.Request) -> Database:
