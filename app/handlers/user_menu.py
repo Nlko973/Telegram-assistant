@@ -33,7 +33,7 @@ router = Router()
 async def get_updated_menu(db, user_id: int):
     user = await get_user(db, user_id)
     role = Role(user["role"])
-    permissions = await resolve_permissions(db, user_id, role)
+    permissions = set(await resolve_permissions(db, user_id, role))
     return main_menu(role, permissions), role, permissions
 
 REQUEST_TYPE_LABELS = {
@@ -106,6 +106,7 @@ async def handle_sections(message: Message, db_user: dict, db) -> None:
         return
 
     await message.answer("Выберите раздел:", reply_markup=sections_keyboard(sections))
+    await message.answer("", reply_markup=reply_markup)
 
 
 @router.callback_query(F.data.startswith("u_section:"))
@@ -127,6 +128,7 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
 
 @router.message(F.text == BTN_REQUEST)
 async def handle_request(message: Message, state: FSMContext, db_user: dict, db) -> None:
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
         await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
@@ -154,6 +156,7 @@ async def handle_premium_request(
 async def handle_open_dm_request(
     message: Message, state: FSMContext, db_user: dict, db
 ) -> None:
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     pending = await get_pending_request_for_user(db, db_user["id"])
     if pending:
         await message.answer(_pending_request_text(pending), reply_markup=reply_markup)
@@ -167,6 +170,7 @@ async def handle_open_dm_request(
 async def handle_request_text(
     message: Message, state: FSMContext, db_user: dict, db, bot, config
 ) -> None:
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     data = await state.get_data()
     request_type = data.get("request_type", "access")
     if not message.text:
@@ -214,13 +218,12 @@ async def handle_user_message(
     config,
 ) -> None:
     user = await get_user(db, db_user["id"])
+    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
     if not user:
         await message.answer("Не удалось определить пользователя.", reply_markup=reply_markup)
         await state.clear()
         return
 
-    role = Role(user["role"])
-    permissions = await resolve_permissions(db, user["id"], role)
     can_write = await user_has_permission(
         db, user["id"], role, Permission.CAN_WRITE_MESSAGES
     )
