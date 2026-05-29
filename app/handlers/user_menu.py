@@ -4,6 +4,7 @@ from aiogram import F, Router
 from aiogram.filters import BaseFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
+from aiogram.types import ReplyKeyboardRemove
 
 from app.keyboards.admin import request_actions
 from app.keyboards.user import (
@@ -96,17 +97,38 @@ async def handle_music(message: Message, db_user: dict, db) -> None:
 
 @router.message(F.text == BTN_SECTIONS)
 async def handle_sections(message: Message, db_user: dict, db) -> None:
-    reply_markup, role, permissions = await get_updated_menu(db, db_user["id"])
+    reply_markup, role, permissions = await get_updated_menu(
+        db,
+        db_user["id"]
+    )
+
     sections = [
-        section for section in await list_sections(db) if can_role_access_section(role, section)
+        section
+        for section in await list_sections(db)
+        if can_role_access_section(role, section)
     ]
 
     if not sections:
-        await message.answer("Доступных разделов пока нет.", reply_markup=reply_markup)
+        await message.answer(
+            "Доступных разделов пока нет.",
+            reply_markup=reply_markup
+        )
         return
 
-    await message.answer("Выберите раздел:", reply_markup=sections_keyboard(sections))
-    await message.answer("", reply_markup=reply_markup)
+    await message.answer(
+        "Выберите раздел:",
+        reply_markup=sections_keyboard(sections)
+    )
+
+    await message.answer(
+        "‎",
+        reply_markup=ReplyKeyboardRemove()
+    )
+
+    await message.answer(
+        "‎",
+        reply_markup=reply_markup
+    )
 
 
 @router.callback_query(F.data.startswith("u_section:"))
