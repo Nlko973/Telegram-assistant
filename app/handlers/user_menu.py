@@ -116,7 +116,7 @@ async def handle_sections(message: Message, db_user: dict, db) -> None:
         return
 
     await message.answer(
-        "Выберите раздел:",
+        "&gt;^&lt;",
         reply_markup=reply_markup
     )
 
