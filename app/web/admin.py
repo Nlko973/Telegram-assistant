@@ -29,6 +29,41 @@ LOGOUT_PATH = f"{BASE_PATH}/logout"
 ICON_URL = "https://cdn-icons-png.flaticon.com/512/306/306047.png"
 
 
+def _theme_script() -> str:
+    return """
+    <script>
+    (function(){
+        var key = "niko-gate-theme";
+        var root = document.documentElement;
+        function preferredTheme(){
+            try {
+                var saved = localStorage.getItem(key);
+                if (saved === "dark" || saved === "light") return saved;
+            } catch (e) {}
+            return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        function applyTheme(theme){
+            root.setAttribute("data-theme", theme);
+            try { localStorage.setItem(key, theme); } catch (e) {}
+            document.querySelectorAll("[data-theme-toggle]").forEach(function(button){
+                button.textContent = theme === "dark" ? "Светлая тема" : "Тёмная тема";
+                button.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+            });
+        }
+        applyTheme(preferredTheme());
+        document.addEventListener("DOMContentLoaded", function(){
+            applyTheme(root.getAttribute("data-theme") || preferredTheme());
+            document.querySelectorAll("[data-theme-toggle]").forEach(function(button){
+                button.addEventListener("click", function(){
+                    applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+                });
+            });
+        });
+    })();
+    </script>
+    """
+
+
 def _client_ip(request: web.Request) -> str:
     forwarded = request.headers.get("X-Forwarded-For")
     return forwarded.split(",")[0].strip() if forwarded else request.remote or "unknown"
@@ -79,22 +114,26 @@ def _session_valid(state: dict, token: str | None, ip: str) -> bool:
 
 def _page(title: str, body: str) -> web.Response:
     css = """
-    :root{color-scheme:light;--bg:#f6f7f9;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d9dee7;--accent:#1f7a5c;--danger:#b42318;--soft:#eef6f3}
+    :root{color-scheme:light;--bg:#f6f7f9;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d9dee7;--accent:#1f7a5c;--danger:#b42318;--soft:#eef6f3;--nav-bg:#121820;--nav-hover:#202a35;--nav-text:#dbe3ea;--input-bg:#fff;--secondary-bg:#e9edf2;--secondary-text:#202a35;--th-bg:#eef1f5;--th-text:#475467;--msg-bg:#edf2f7;--owner-line:#c8e3d8}
+    html[data-theme='dark']{color-scheme:dark;--bg:#0f141b;--panel:#171e27;--text:#eef2f6;--muted:#a6b0bf;--line:#2b3543;--accent:#41b883;--danger:#f97066;--soft:#143328;--nav-bg:#090d12;--nav-hover:#1d2631;--nav-text:#d8e1ea;--input-bg:#111821;--secondary-bg:#273241;--secondary-text:#eef2f6;--th-bg:#202a36;--th-text:#bac4d0;--msg-bg:#202a36;--owner-line:#275f4b}
     *{box-sizing:border-box} html{overflow-x:hidden} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif;overflow-x:hidden}
     a{color:var(--accent);text-decoration:none} .layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
-    nav{background:#121820;color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh;overflow:auto} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px;white-space:nowrap} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px;flex:0 0 auto}
-    nav a{display:block;color:#dbe3ea;padding:10px 12px;border-radius:8px;margin:3px 0;white-space:nowrap} nav a:hover{background:#202a35;color:#fff}
+    nav{background:var(--nav-bg);color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh;overflow:auto} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px;white-space:nowrap} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px;flex:0 0 auto}
+    nav a{display:block;color:var(--nav-text);padding:10px 12px;border-radius:8px;margin:3px 0;white-space:nowrap} nav a:hover{background:var(--nav-hover);color:#fff}
     main{padding:24px;max-width:1280px;width:100%;min-width:0}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
     h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
     .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}.stat{font-size:26px;font-weight:700;margin-top:4px}
     .table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);-webkit-overflow-scrolling:touch}table{border-collapse:separate;border-spacing:0;width:100%;min-width:720px;background:var(--panel)}
-    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eef1f5;font-size:12px;text-transform:uppercase;color:#475467;white-space:nowrap}tr:last-child td{border-bottom:0}
-    input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
-    button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:38px;text-align:center}button.secondary,.button.secondary{background:#e9edf2;color:#202a35}
+    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--th-bg);font-size:12px;text-transform:uppercase;color:var(--th-text);white-space:nowrap}tr:last-child td{border-bottom:0}
+    input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--input-bg);color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
+    button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:38px;text-align:center}button.secondary,.button.secondary{background:var(--secondary-bg);color:var(--secondary-text)}
     button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}.toolbar>*{max-width:100%}
-    .split{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:min(75%,720px);padding:10px 12px;border-radius:8px;background:#edf2f7;overflow-wrap:anywhere}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid #c8e3d8}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
+    .theme-toggle{width:100%;margin-top:14px;background:transparent!important;color:var(--nav-text)!important;border:1px solid rgba(255,255,255,.22)}
+    .theme-toggle:hover{background:var(--nav-hover)!important;color:#fff!important}
+    .split{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:min(75%,720px);padding:10px 12px;border-radius:8px;background:var(--msg-bg);overflow-wrap:anywhere}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid var(--owner-line)}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
     @media(max-width:1100px){.layout{grid-template-columns:1fr}nav{height:auto;position:static;display:flex;align-items:center;gap:6px;overflow-x:auto;padding:12px 14px}nav h1{margin:0 10px 0 0}nav a{display:inline-flex;margin:0}.grid{grid-template-columns:repeat(2,minmax(150px,1fr))}.split{grid-template-columns:1fr}}
-    @media(max-width:640px){body{font-size:13px}nav{align-items:flex-start}nav h1{position:sticky;left:0;background:#121820;padding-right:8px}main{padding:14px}.top{align-items:flex-start}.top .button,.toolbar button,.toolbar .button{width:100%}.grid{grid-template-columns:1fr}.card{padding:12px}.toolbar{align-items:stretch}.toolbar input,.toolbar select,.toolbar input[type=file]{flex:1 1 100%;max-width:none!important}.msg{max-width:100%}h2{font-size:21px}table{min-width:640px}}
+    @media(max-width:1100px){.theme-toggle{width:auto;margin-top:0;white-space:nowrap}}
+    @media(max-width:640px){body{font-size:13px}nav{align-items:flex-start}nav h1{position:sticky;left:0;background:var(--nav-bg);padding-right:8px}main{padding:14px}.top{align-items:flex-start}.top .button,.toolbar button,.toolbar .button{width:100%}.grid{grid-template-columns:1fr}.card{padding:12px}.toolbar{align-items:stretch}.toolbar input,.toolbar select,.toolbar input[type=file]{flex:1 1 100%;max-width:none!important}.msg{max-width:100%}h2{font-size:21px}table{min-width:640px}}
     """
     nav = (
         f"<nav><h1><img src='{ICON_URL}' alt=''/>Niko Gate</h1>"
@@ -106,11 +145,12 @@ def _page(title: str, body: str) -> web.Response:
         f"<a href='{BASE_PATH}/content'>Контент</a>"
         f"<a href='{BASE_PATH}/logs'>Логи</a>"
         f"<a href='{BASE_PATH}/search'>Поиск</a>"
+        "<button class='theme-toggle' type='button' data-theme-toggle>Тёмная тема</button>"
         f"<a href='{LOGOUT_PATH}'>Выход</a>"
         "</nav>"
     )
     return web.Response(
-        text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>{_escape(title)}</title><style>{css}</style></head><body><div class='layout'>{nav}<main>{body}</main></div></body></html>",
+        text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>{_escape(title)}</title>{_theme_script()}<style>{css}</style></head><body><div class='layout'>{nav}<main>{body}</main></div></body></html>",
         content_type="text/html",
     )
 
@@ -150,31 +190,34 @@ async def login_page(request: web.Request, message: str | None = None) -> web.Re
         else (f"<div class='notice'>{_escape(message)}</div>" if message else "")
     )
     css = """
-    :root{color-scheme:light;--bg:#eef2f6;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d7dee8;--accent:#1f7a5c;--accent-dark:#166348;--danger:#b42318;--soft:#eef6f3;--login-bg:url('https://images.steamusercontent.com/ugc/2499024787985471771/CFCF3F379BDA488D0B981CF0F40BBCB346126F4A/?imw=5000&imh=5000&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false')}
+    :root{color-scheme:light;--bg:#eef2f6;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d7dee8;--accent:#1f7a5c;--accent-dark:#166348;--danger:#b42318;--soft:#eef6f3;--login-bg:url('https://images.steamusercontent.com/ugc/2499024787985471771/CFCF3F379BDA488D0B981CF0F40BBCB346126F4A/?imw=5000&imh=5000&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false');--card-bg:rgba(255,255,255,.94);--card-border:rgba(255,255,255,.55);--brand-bg:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(247,250,249,.76) 100%);--field-bg:#fff;--label:#475467;--overlay:linear-gradient(135deg,rgba(8,14,21,.56),rgba(18,24,32,.38) 48%,rgba(238,242,246,.18))}
+    html[data-theme='dark']{color-scheme:dark;--bg:#0f141b;--panel:#171e27;--text:#eef2f6;--muted:#a6b0bf;--line:#2b3543;--accent:#41b883;--accent-dark:#2f9569;--danger:#f97066;--soft:#143328;--card-bg:rgba(17,24,33,.9);--card-border:rgba(255,255,255,.14);--brand-bg:linear-gradient(180deg,rgba(23,30,39,.88) 0%,rgba(17,24,33,.76) 100%);--field-bg:#111821;--label:#bac4d0;--overlay:linear-gradient(135deg,rgba(3,7,11,.72),rgba(8,14,21,.6) 50%,rgba(15,20,27,.48))}
     *{box-sizing:border-box} body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
     .login-shell{position:relative;min-height:100vh;display:grid;place-items:center;padding:28px;background-image:var(--login-bg);background-size:cover;background-position:center;background-repeat:no-repeat;overflow:hidden}
-    .login-shell:before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(8,14,21,.56),rgba(18,24,32,.38) 48%,rgba(238,242,246,.18));backdrop-filter:blur(2px)}
-    .login-card{position:relative;z-index:1;width:min(100%,420px);background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.55);border-radius:18px;box-shadow:0 24px 70px rgba(8,14,21,.28);overflow:hidden;backdrop-filter:blur(14px)}
-    .brand{padding:24px 26px 18px;border-bottom:1px solid rgba(215,222,232,.78);background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(247,250,249,.76) 100%)}
+    .login-shell:before{content:"";position:absolute;inset:0;background:var(--overlay);backdrop-filter:blur(2px)}
+    .login-card{position:relative;z-index:1;width:min(100%,420px);background:var(--card-bg);border:1px solid var(--card-border);border-radius:18px;box-shadow:0 24px 70px rgba(8,14,21,.28);overflow:hidden;backdrop-filter:blur(14px)}
+    .brand{padding:24px 26px 18px;border-bottom:1px solid rgba(215,222,232,.35);background:var(--brand-bg)}
     .brand-mark{display:inline-flex;align-items:center;gap:12px;margin-bottom:14px}
     .brand-mark img{width:42px;height:42px;border-radius:12px;background:#fff;border:1px solid var(--line);padding:5px;box-shadow:0 8px 18px rgba(23,32,42,.08)}
     .brand-name{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
     h1{margin:0;font-size:26px;line-height:1.15;font-weight:760;letter-spacing:0}
     .subtitle{margin:8px 0 0;color:var(--muted)}
     form{padding:24px 26px 26px}
-    label{display:block;margin:0 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;color:#475467}
+    label{display:block;margin:0 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--label)}
     .field{margin:0 0 16px}
-    input{width:100%;height:46px;border:1px solid var(--line);border-radius:10px;padding:0 13px;background:#fff;color:var(--text);font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
+    input{width:100%;height:46px;border:1px solid var(--line);border-radius:10px;padding:0 13px;background:var(--field-bg);color:var(--text);font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
     input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(31,122,92,.14)}
     .notice{margin:0 26px 0;padding:11px 12px;border:1px solid rgba(180,35,24,.18);border-radius:10px;background:#fff4f2;color:var(--danger)}
     button{width:100%;height:46px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 10px 24px rgba(31,122,92,.24);transition:background .15s,transform .15s,box-shadow .15s}
     button:hover{background:var(--accent-dark);box-shadow:0 12px 28px rgba(31,122,92,.28)}
     button:active{transform:translateY(1px)}
+    .theme-toggle{position:absolute;z-index:2;top:18px;right:18px;width:auto;height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.34);background:rgba(8,14,21,.34);box-shadow:none;backdrop-filter:blur(12px)}
+    .theme-toggle:hover{background:rgba(8,14,21,.52);box-shadow:none}
     .footer-note{padding:0 26px 24px;color:var(--muted);font-size:12px;text-align:center}
-    @media(max-width:520px){.login-shell{padding:16px}.login-card{border-radius:14px}.brand,form{padding-left:20px;padding-right:20px}.notice{margin-left:20px;margin-right:20px}h1{font-size:23px}}
+    @media(max-width:520px){.login-shell{padding:58px 16px 16px}.theme-toggle{top:12px;right:12px}.login-card{border-radius:14px}.brand,form{padding-left:20px;padding-right:20px}.notice{margin-left:20px;margin-right:20px}h1{font-size:23px}}
     """
     body = (
-        "<main class='login-shell'><section class='login-card'>"
+        "<main class='login-shell'><button class='theme-toggle' type='button' data-theme-toggle>Тёмная тема</button><section class='login-card'>"
         "<div class='brand'>"
         f"<div class='brand-mark'><img src='{ICON_URL}' alt=''/><span class='brand-name'>Niko Gate</span></div>"
         "<h1>Вход в админ-панель</h1>"
@@ -187,7 +230,7 @@ async def login_page(request: web.Request, message: str | None = None) -> web.Re
         "<div class='footer-note'>Защищённый доступ к панели администратора</div>"
         "</section></main>"
     )
-    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>Вход</title><style>{css}</style></head><body>{body}</body></html>", content_type="text/html")
+    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>Вход</title>{_theme_script()}<style>{css}</style></head><body>{body}</body></html>", content_type="text/html")
 
 
 async def login_submit(request: web.Request) -> web.Response:
