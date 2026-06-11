@@ -218,12 +218,15 @@ async def users_page(request: web.Request) -> web.Response:
         actions = (
             f"<a class='button secondary' href='{BASE_PATH}/chat?user_id={user_id}'>Чат</a> "
             f"<a class='button secondary' href='{BASE_PATH}/users/edit?user_id={user_id}'>Имя</a> "
-            f"<a class='button secondary' href='{BASE_PATH}/users/permissions?user_id={user_id}'>Права</a> "
-            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><select name='action' onchange='this.form.submit()'><option value='set_role:guest' {'selected' if user.get('role') == 'guest' else ''}>Guest</option><option value='set_role:approved' {'selected' if user.get('role') == 'approved' else ''}>Approved</option><option value='set_role:premium' {'selected' if user.get('role') == 'premium' else ''}>Premium</option></select></form>"
-            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='reset'/><button class='secondary'>Лимит</button></form>"
-            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='ban'/><button class='danger'>Бан</button></form>"
-            f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='unban'/><button class='secondary'>Разбан</button></form>"
         )
+        if user.get("role") != Role.OWNER.value:
+            actions += (
+                f"<a class='button secondary' href='{BASE_PATH}/users/permissions?user_id={user_id}'>Права</a> "
+                f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><select name='action' onchange='this.form.submit()'><option value='set_role:guest' {'selected' if user.get('role') == 'guest' else ''}>Guest</option><option value='set_role:approved' {'selected' if user.get('role') == 'approved' else ''}>Approved</option><option value='set_role:premium' {'selected' if user.get('role') == 'premium' else ''}>Premium</option></select></form>"
+                f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='reset'/><button class='secondary'>Лимит</button></form>"
+                f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='ban'/><button class='danger'>Бан</button></form>"
+                f"<form class='inline' method='post' action='{BASE_PATH}/users/action'><input type='hidden' name='user_id' value='{user_id}'/><input type='hidden' name='action' value='unban'/><button class='secondary'>Разбан</button></form>"
+            )
         rows.append((_escape(user_id), _escape(user.get("username") or "-"), _escape(user.get("first_name") or "-"), _escape(user.get("role")), _escape(user.get("guest_messages_sent")), "да" if user_id in banned_ids else "нет", actions))
     body = (
         "<div class='top'><h2>Пользователи</h2></div>"
