@@ -46,7 +46,9 @@ def _theme_script() -> str:
             root.setAttribute("data-theme", theme);
             try { localStorage.setItem(key, theme); } catch (e) {}
             document.querySelectorAll("[data-theme-toggle]").forEach(function(button){
-                button.textContent = theme === "dark" ? "Светлая тема" : "Тёмная тема";
+                var label = theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему";
+                button.setAttribute("aria-label", label);
+                button.setAttribute("title", label);
                 button.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
             });
         }
@@ -119,6 +121,7 @@ def _page(title: str, body: str) -> web.Response:
     *{box-sizing:border-box} html{overflow-x:hidden} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif;overflow-x:hidden}
     a{color:var(--accent);text-decoration:none} .layout{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
     nav{background:var(--nav-bg);color:#fff;padding:20px 14px;position:sticky;top:0;height:100vh;overflow:auto} nav h1{font-size:18px;margin:0 0 18px;display:flex;align-items:center;gap:10px;white-space:nowrap} nav h1 img{width:30px;height:30px;border-radius:8px;background:#fff;padding:3px;flex:0 0 auto}
+    .brand-title{flex:1}
     nav a{display:block;color:var(--nav-text);padding:10px 12px;border-radius:8px;margin:3px 0;white-space:nowrap} nav a:hover{background:var(--nav-hover);color:#fff}
     main{padding:24px;max-width:1280px;width:100%;min-width:0}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
     h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
@@ -128,15 +131,17 @@ def _page(title: str, body: str) -> web.Response:
     input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--input-bg);color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
     button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:38px;text-align:center}button.secondary,.button.secondary{background:var(--secondary-bg);color:var(--secondary-text)}
     button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}.toolbar>*{max-width:100%}
-    .theme-toggle{width:100%;margin-top:14px;background:transparent!important;color:var(--nav-text)!important;border:1px solid rgba(255,255,255,.22)}
+    .theme-toggle{width:34px;min-height:34px;padding:0;margin-left:auto;background:transparent!important;color:var(--nav-text)!important;border:1px solid rgba(255,255,255,.22);border-radius:8px}
+    .theme-toggle:before{content:"☾";font-size:18px;line-height:1}
+    html[data-theme='dark'] .theme-toggle:before{content:"☀"}
     .theme-toggle:hover{background:var(--nav-hover)!important;color:#fff!important}
     .split{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:16px}.chat{display:flex;flex-direction:column;gap:8px}.msg{max-width:min(75%,720px);padding:10px 12px;border-radius:8px;background:var(--msg-bg);overflow-wrap:anywhere}.msg.owner{align-self:flex-end;background:var(--soft);border:1px solid var(--owner-line)}.msg .meta{font-size:11px;color:var(--muted);margin-bottom:4px}
     @media(max-width:1100px){.layout{grid-template-columns:1fr}nav{height:auto;position:static;display:flex;align-items:center;gap:6px;overflow-x:auto;padding:12px 14px}nav h1{margin:0 10px 0 0}nav a{display:inline-flex;margin:0}.grid{grid-template-columns:repeat(2,minmax(150px,1fr))}.split{grid-template-columns:1fr}}
-    @media(max-width:1100px){.theme-toggle{width:auto;margin-top:0;white-space:nowrap}}
+    @media(max-width:1100px){.theme-toggle{flex:0 0 auto;margin-left:2px}}
     @media(max-width:640px){body{font-size:13px}nav{align-items:flex-start}nav h1{position:sticky;left:0;background:var(--nav-bg);padding-right:8px}main{padding:14px}.top{align-items:flex-start}.top .button,.toolbar button,.toolbar .button{width:100%}.grid{grid-template-columns:1fr}.card{padding:12px}.toolbar{align-items:stretch}.toolbar input,.toolbar select,.toolbar input[type=file]{flex:1 1 100%;max-width:none!important}.msg{max-width:100%}h2{font-size:21px}table{min-width:640px}}
     """
     nav = (
-        f"<nav><h1><img src='{ICON_URL}' alt=''/>Niko Gate</h1>"
+        f"<nav><h1><img src='{ICON_URL}' alt=''/><span class='brand-title'>Niko Gate</span><button class='theme-toggle' type='button' data-theme-toggle aria-label='Переключить тему'></button></h1>"
         f"<a href='{BASE_PATH}/'>Обзор</a>"
         f"<a href='{BASE_PATH}/chat'>Чат</a>"
         f"<a href='{BASE_PATH}/users'>Пользователи</a>"
@@ -145,7 +150,6 @@ def _page(title: str, body: str) -> web.Response:
         f"<a href='{BASE_PATH}/content'>Контент</a>"
         f"<a href='{BASE_PATH}/logs'>Логи</a>"
         f"<a href='{BASE_PATH}/search'>Поиск</a>"
-        "<button class='theme-toggle' type='button' data-theme-toggle>Тёмная тема</button>"
         f"<a href='{LOGOUT_PATH}'>Выход</a>"
         "</nav>"
     )
@@ -197,9 +201,9 @@ async def login_page(request: web.Request, message: str | None = None) -> web.Re
     .login-shell:before{content:"";position:absolute;inset:0;background:var(--overlay);backdrop-filter:blur(2px)}
     .login-card{position:relative;z-index:1;width:min(100%,420px);background:var(--card-bg);border:1px solid var(--card-border);border-radius:18px;box-shadow:0 24px 70px rgba(8,14,21,.28);overflow:hidden;backdrop-filter:blur(14px)}
     .brand{padding:24px 26px 18px;border-bottom:1px solid rgba(215,222,232,.35);background:var(--brand-bg)}
-    .brand-mark{display:inline-flex;align-items:center;gap:12px;margin-bottom:14px}
+    .brand-mark{display:flex;align-items:center;gap:12px;margin-bottom:14px}
     .brand-mark img{width:42px;height:42px;border-radius:12px;background:#fff;border:1px solid var(--line);padding:5px;box-shadow:0 8px 18px rgba(23,32,42,.08)}
-    .brand-name{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+    .brand-name{flex:1;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
     h1{margin:0;font-size:26px;line-height:1.15;font-weight:760;letter-spacing:0}
     .subtitle{margin:8px 0 0;color:var(--muted)}
     form{padding:24px 26px 26px}
@@ -211,15 +215,19 @@ async def login_page(request: web.Request, message: str | None = None) -> web.Re
     button{width:100%;height:46px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 10px 24px rgba(31,122,92,.24);transition:background .15s,transform .15s,box-shadow .15s}
     button:hover{background:var(--accent-dark);box-shadow:0 12px 28px rgba(31,122,92,.28)}
     button:active{transform:translateY(1px)}
-    .theme-toggle{position:absolute;z-index:2;top:18px;right:18px;width:auto;height:38px;padding:0 13px;border:1px solid rgba(255,255,255,.34);background:rgba(8,14,21,.34);box-shadow:none;backdrop-filter:blur(12px)}
-    .theme-toggle:hover{background:rgba(8,14,21,.52);box-shadow:none}
+    .theme-toggle{width:36px;height:36px;padding:0;border:1px solid rgba(31,122,92,.22);background:rgba(255,255,255,.46);color:var(--accent);box-shadow:none;backdrop-filter:blur(12px)}
+    .theme-toggle:before{content:"☾";font-size:18px;line-height:1}
+    html[data-theme='dark'] .theme-toggle:before{content:"☀"}
+    .theme-toggle:hover{background:rgba(255,255,255,.62);box-shadow:none}
+    html[data-theme='dark'] .theme-toggle{background:rgba(8,14,21,.34);border-color:rgba(255,255,255,.18);color:var(--accent)}
+    html[data-theme='dark'] .theme-toggle:hover{background:rgba(8,14,21,.54)}
     .footer-note{padding:0 26px 24px;color:var(--muted);font-size:12px;text-align:center}
-    @media(max-width:520px){.login-shell{padding:58px 16px 16px}.theme-toggle{top:12px;right:12px}.login-card{border-radius:14px}.brand,form{padding-left:20px;padding-right:20px}.notice{margin-left:20px;margin-right:20px}h1{font-size:23px}}
+    @media(max-width:520px){.login-shell{padding:16px}.login-card{border-radius:14px}.brand,form{padding-left:20px;padding-right:20px}.notice{margin-left:20px;margin-right:20px}h1{font-size:23px}}
     """
     body = (
-        "<main class='login-shell'><button class='theme-toggle' type='button' data-theme-toggle>Тёмная тема</button><section class='login-card'>"
+        "<main class='login-shell'><section class='login-card'>"
         "<div class='brand'>"
-        f"<div class='brand-mark'><img src='{ICON_URL}' alt=''/><span class='brand-name'>Niko Gate</span></div>"
+        f"<div class='brand-mark'><img src='{ICON_URL}' alt=''/><span class='brand-name'>Niko Gate</span><button class='theme-toggle' type='button' data-theme-toggle aria-label='Переключить тему'></button></div>"
         "<h1>Вход в админ-панель</h1>"
         "<p class='subtitle'>Управление пользователями, чатами и заявками бота.</p>"
         "</div>"
