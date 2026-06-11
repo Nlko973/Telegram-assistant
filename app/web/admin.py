@@ -144,16 +144,50 @@ async def auth_middleware(request: web.Request, handler) -> web.StreamResponse:
 
 async def login_page(request: web.Request, message: str | None = None) -> web.Response:
     blocked, remaining = _is_blocked(_auth_state(request), _client_ip(request))
-    notice = f"<p class='muted'>Слишком много попыток. Подождите {remaining} сек.</p>" if blocked else (f"<p class='muted'>{_escape(message)}</p>" if message else "")
-    body = (
-        "<section class='card' style='max-width:420px;margin:8vh auto'>"
-        f"<h2 style='display:flex;align-items:center;gap:10px'><img src='{ICON_URL}' alt='' style='width:34px;height:34px'/>Вход в админ-панель</h2>"
-        f"{notice}<form method='post' action='{LOGIN_PATH}'>"
-        "<p><input name='username' placeholder='Логин' required/></p>"
-        "<p><input name='password' type='password' placeholder='Пароль' required/></p>"
-        "<button>Войти</button></form></section>"
+    notice = (
+        f"<div class='notice'>Слишком много попыток. Подождите {remaining} сек.</div>"
+        if blocked
+        else (f"<div class='notice'>{_escape(message)}</div>" if message else "")
     )
-    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>Вход</title></head><body>{body}</body></html>", content_type="text/html")
+    css = """
+    :root{color-scheme:light;--bg:#eef2f6;--panel:#fff;--text:#17202a;--muted:#667085;--line:#d7dee8;--accent:#1f7a5c;--accent-dark:#166348;--danger:#b42318;--soft:#eef6f3;--login-bg:url('https://images.steamusercontent.com/ugc/2499024787985471771/CFCF3F379BDA488D0B981CF0F40BBCB346126F4A/?imw=5000&imh=5000&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false')}
+    *{box-sizing:border-box} body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
+    .login-shell{position:relative;min-height:100vh;display:grid;place-items:center;padding:28px;background-image:var(--login-bg);background-size:cover;background-position:center;background-repeat:no-repeat;overflow:hidden}
+    .login-shell:before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(8,14,21,.56),rgba(18,24,32,.38) 48%,rgba(238,242,246,.18));backdrop-filter:blur(2px)}
+    .login-card{position:relative;z-index:1;width:min(100%,420px);background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.55);border-radius:18px;box-shadow:0 24px 70px rgba(8,14,21,.28);overflow:hidden;backdrop-filter:blur(14px)}
+    .brand{padding:24px 26px 18px;border-bottom:1px solid rgba(215,222,232,.78);background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(247,250,249,.76) 100%)}
+    .brand-mark{display:inline-flex;align-items:center;gap:12px;margin-bottom:14px}
+    .brand-mark img{width:42px;height:42px;border-radius:12px;background:#fff;border:1px solid var(--line);padding:5px;box-shadow:0 8px 18px rgba(23,32,42,.08)}
+    .brand-name{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+    h1{margin:0;font-size:26px;line-height:1.15;font-weight:760;letter-spacing:0}
+    .subtitle{margin:8px 0 0;color:var(--muted)}
+    form{padding:24px 26px 26px}
+    label{display:block;margin:0 0 7px;font-size:12px;font-weight:700;text-transform:uppercase;color:#475467}
+    .field{margin:0 0 16px}
+    input{width:100%;height:46px;border:1px solid var(--line);border-radius:10px;padding:0 13px;background:#fff;color:var(--text);font:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
+    input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(31,122,92,.14)}
+    .notice{margin:0 26px 0;padding:11px 12px;border:1px solid rgba(180,35,24,.18);border-radius:10px;background:#fff4f2;color:var(--danger)}
+    button{width:100%;height:46px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 10px 24px rgba(31,122,92,.24);transition:background .15s,transform .15s,box-shadow .15s}
+    button:hover{background:var(--accent-dark);box-shadow:0 12px 28px rgba(31,122,92,.28)}
+    button:active{transform:translateY(1px)}
+    .footer-note{padding:0 26px 24px;color:var(--muted);font-size:12px;text-align:center}
+    @media(max-width:520px){.login-shell{padding:16px}.login-card{border-radius:14px}.brand,form{padding-left:20px;padding-right:20px}.notice{margin-left:20px;margin-right:20px}h1{font-size:23px}}
+    """
+    body = (
+        "<main class='login-shell'><section class='login-card'>"
+        "<div class='brand'>"
+        f"<div class='brand-mark'><img src='{ICON_URL}' alt=''/><span class='brand-name'>Niko Gate</span></div>"
+        "<h1>Вход в админ-панель</h1>"
+        "<p class='subtitle'>Управление пользователями, чатами и заявками бота.</p>"
+        "</div>"
+        f"{notice}<form method='post' action='{LOGIN_PATH}'>"
+        "<div class='field'><label for='username'>Логин</label><input id='username' name='username' autocomplete='username' placeholder='Введите логин' autofocus required/></div>"
+        "<div class='field'><label for='password'>Пароль</label><input id='password' name='password' type='password' autocomplete='current-password' placeholder='Введите пароль' required/></div>"
+        "<button>Войти</button></form>"
+        "<div class='footer-note'>Защищённый доступ к панели администратора</div>"
+        "</section></main>"
+    )
+    return web.Response(text=f"<!doctype html><html lang='ru'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><link rel='icon' href='{ICON_URL}'/><title>Вход</title><style>{css}</style></head><body>{body}</body></html>", content_type="text/html")
 
 
 async def login_submit(request: web.Request) -> web.Response:
