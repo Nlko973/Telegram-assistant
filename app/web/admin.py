@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import html
 import secrets
+import tempfile
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Iterable
 
 from aiogram import Bot
@@ -148,6 +151,7 @@ def _page(title: str, body: str) -> web.Response:
         f"<a href='{BASE_PATH}/requests'>Заявки</a>"
         f"<a href='{BASE_PATH}/sections'>Разделы</a>"
         f"<a href='{BASE_PATH}/content'>Контент</a>"
+        f"<a href='{BASE_PATH}/data'>Данные</a>"
         f"<a href='{BASE_PATH}/logs'>Логи</a>"
         f"<a href='{BASE_PATH}/search'>Поиск</a>"
         f"<a href='{LOGOUT_PATH}'>Выход</a>"
@@ -675,6 +679,92 @@ async def content_save(request: web.Request) -> web.Response:
     raise web.HTTPFound(f"{BASE_PATH}/content")
 
 
+async def data_page(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    status = request.query.get("status")
+    messages = {
+        "restored": ("ok", "База данных восстановлена из загруженного файла."),
+        "missing_file": ("error", "Выберите файл базы данных для восстановления."),
+        "invalid": ("error", "Файл не похож на резервную копию этой базы данных."),
+        "failed": ("error", "Не удалось восстановить базу данных. Текущая база оставлена без изменений."),
+    }
+    notice = ""
+    if status in messages:
+        kind, text = messages[status]
+        notice = f"<section class='card'><strong>{'Готово' if kind == 'ok' else 'Ошибка'}.</strong> {_escape(text)}</section>"
+    db_path = Path(db.path)
+    size = db_path.stat().st_size if db_path.exists() else 0
+    body = (
+        "<div class='top'><div><h2>Данные и резервные копии</h2>"
+        "<div class='muted'>Ручное сохранение и восстановление файла базы данных бота.</div></div></div>"
+        f"{notice}"
+        "<section class='grid'>"
+        f"<div class='card'><div class='muted'>Файл базы</div><div class='stat'>{_escape(db_path.name)}</div><div class='muted'>{_escape(db_path)}</div></div>"
+        f"<div class='card'><div class='muted'>Размер</div><div class='stat'>{size // 1024} КБ</div></div>"
+        "</section>"
+        "<section class='card'><h3>Скачать резервную копию</h3>"
+        "<p class='muted'>Будет создан консистентный SQLite-снимок текущей базы со всеми данными бота.</p>"
+        f"<p><a class='button' href='{BASE_PATH}/data/export'>Скачать базу данных</a></p></section>"
+        "<section class='card'><h3>Восстановить из файла</h3>"
+        "<p class='muted'>Загруженный файл пройдет проверку. После успешной проверки текущая база будет заменена выбранной копией.</p>"
+        f"<form method='post' enctype='multipart/form-data' action='{BASE_PATH}/data/restore'>"
+        "<p><input type='file' name='backup' accept='.db,.sqlite,.sqlite3,application/octet-stream' required/></p>"
+        "<p><button class='danger' onclick=\"return confirm('Текущая база данных будет заменена загруженным файлом. Продолжить?')\">Восстановить базу данных</button></p>"
+        "</form></section>"
+    )
+    return _page("Данные", body)
+
+
+async def data_export(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    filename = f"niko-gate-backup-{timestamp}.db"
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
+        await db.backup_to(temp_path)
+        payload = temp_path.read_bytes()
+    finally:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+    return web.Response(
+        body=payload,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+        content_type="application/vnd.sqlite3",
+    )
+
+
+async def data_restore(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    config = await _get_config(request)
+    data = await request.post()
+    upload = data.get("backup")
+    if not isinstance(upload, FileField) or not upload.filename:
+        raise web.HTTPFound(f"{BASE_PATH}/data?status=missing_file")
+
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
+            while chunk := upload.file.read(1024 * 1024):
+                temp_file.write(chunk)
+        await db.replace_from(temp_path)
+        await log_action(db, config.owner_id, "web_restore_database", None, upload.filename)
+    except ValueError:
+        raise web.HTTPFound(f"{BASE_PATH}/data?status=invalid")
+    except Exception:
+        raise web.HTTPFound(f"{BASE_PATH}/data?status=failed")
+    finally:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+
+    raise web.HTTPFound(f"{BASE_PATH}/data?status=restored")
+
+
 async def logs_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
     rows = [(_escape(row.get("created_at")), _escape(row.get("actor_id")), _escape(row.get("action")), _escape(row.get("target_id") or "-"), _escape(row.get("details") or "-")) for row in await list_recent_actions(db, limit=100)]
@@ -743,6 +833,9 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_post(f"{BASE_PATH}/sections/toggle", sections_toggle)
     app.router.add_get(f"{BASE_PATH}/content", content_page)
     app.router.add_post(f"{BASE_PATH}/content/save", content_save)
+    app.router.add_get(f"{BASE_PATH}/data", data_page)
+    app.router.add_get(f"{BASE_PATH}/data/export", data_export)
+    app.router.add_post(f"{BASE_PATH}/data/restore", data_restore)
     app.router.add_get(f"{BASE_PATH}/logs", logs_page)
     app.router.add_get(f"{BASE_PATH}/dialogs", chat_page)
     app.router.add_get(f"{BASE_PATH}/search", search_page)

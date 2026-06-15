@@ -19,9 +19,10 @@
 ```bash
 python -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
-python -m app.main
+python run.py
 ```
+
+`run.py` проверит зависимости из `requirements.txt`, установит отсутствующие или неподходящие версии и запустит приложение.
 
 ## Установка на сервер (Ubuntu)
 
@@ -31,15 +32,15 @@ python -m app.main
    sudo apt install -y python3.11 python3.11-venv git
    ```
 2. Склонируйте проект и настройте `.env`.
-3. Установите зависимости:
+3. Создайте окружение и запустите приложение:
    ```bash
    python3.11 -m venv .venv
    . .venv/bin/activate
-   pip install -r requirements.txt
+   python run.py
    ```
 4. Проверьте запуск:
    ```bash
-   python -m app.main
+   python run.py
    ```
 
 ## Автозагрузка при рестарте (systemd)
@@ -56,7 +57,7 @@ Type=simple
 User=ubuntu
 WorkingDirectory=/home/ubuntu/Telegram-assistant
 EnvironmentFile=/home/ubuntu/Telegram-assistant/.env
-ExecStart=/home/ubuntu/Telegram-assistant/.venv/bin/python -m app.main
+ExecStart=/home/ubuntu/Telegram-assistant/.venv/bin/python run.py
 Restart=always
 RestartSec=5
 
@@ -101,6 +102,8 @@ WEB_ADMIN_SESSION_TTL=43200
 Откройте `http://<IP_СЕРВЕРА>:8081/admin/`.
 
 Вход защищен логином/паролем. После 5 неверных попыток IP блокируется на 15 минут (параметры настраиваются переменными окружения).
+
+В разделе `/admin/data` можно скачать резервную копию базы данных и восстановить базу из ранее скачанного файла.
 
 ## Запуск через Docker (опционально)
 
