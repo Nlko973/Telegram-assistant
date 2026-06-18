@@ -148,7 +148,7 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
         await callback.answer("Раздел недоступен для вашей роли.", show_alert=True)
         return
 
-    text = f"<b>{section['title']}</b>\n{section['content']}"
+    text = f"<b>{section['title']}</b>\n\n---\n\n{section['content']}"
     images = await list_section_images(db, section["id"])
     existing_images = [
         image for image in images if image.get("file_path") and Path(image["file_path"]).is_file()
