@@ -132,6 +132,25 @@ async def add_section_image(
     return int(row["id"]) if row else 0
 
 
+async def update_section_image_file(
+    db: Database, image_id: int, file_path: str, original_name: str | None
+) -> dict | None:
+    image = await get_section_image(db, image_id)
+    if not image:
+        return None
+    await db.execute(
+        """
+        UPDATE section_images
+        SET file_path = ?, original_name = ?
+        WHERE id = ?
+        """,
+        file_path,
+        original_name,
+        image_id,
+    )
+    return image
+
+
 async def update_section_images_order(
     db: Database, section_id: int, image_orders: dict[int, int]
 ) -> None:

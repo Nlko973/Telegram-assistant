@@ -4,6 +4,7 @@ import html
 import secrets
 import tempfile
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -37,6 +38,7 @@ from app.services.sections import (
     section_access_label,
     toggle_section,
     update_section,
+    update_section_image_file,
     update_section_images_order,
 )
 from app.services.settings import get_settings, set_setting
@@ -46,6 +48,7 @@ BASE_PATH = "/admin"
 LOGIN_PATH = f"{BASE_PATH}/login"
 LOGOUT_PATH = f"{BASE_PATH}/logout"
 ICON_URL = "https://cdn-icons-png.flaticon.com/512/306/306047.png"
+SECTION_IMAGE_FALLBACK_URL = "https://m.gjcdn.net/fireside-post-image/900/38187532-srpbydcw-v4.webp"
 
 
 def _theme_script() -> str:
@@ -122,6 +125,27 @@ def _remove_file(path: str | None) -> None:
         pass
 
 
+def _save_section_image_file(upload: FileField) -> Path | None:
+    if not upload.filename or not _is_image_upload(upload):
+        return None
+    payload = upload.file.read()
+    if not payload:
+        return None
+    path = _section_image_path(upload.filename)
+    path.write_bytes(payload)
+    return path
+
+
+def _section_image_files() -> list[Path]:
+    if not SECTION_IMAGE_DIR.is_dir():
+        return []
+    return [
+        path
+        for path in SECTION_IMAGE_DIR.iterdir()
+        if path.is_file() and path.suffix.lower() in SECTION_IMAGE_EXTENSIONS
+    ]
+
+
 async def _save_section_image_uploads(
     db: Database, section_id: int, uploads: Iterable[object]
 ) -> int:
@@ -132,13 +156,9 @@ async def _save_section_image_uploads(
             break
         if not isinstance(upload, FileField) or not upload.filename:
             continue
-        if not _is_image_upload(upload):
+        path = _save_section_image_file(upload)
+        if not path:
             continue
-        payload = upload.file.read()
-        if not payload:
-            continue
-        path = _section_image_path(upload.filename)
-        path.write_bytes(payload)
         await add_section_image(
             db,
             section_id,
@@ -713,19 +733,32 @@ async def sections_edit(request: web.Request) -> web.Response:
     image_count = len(images)
     image_items = ""
     delete_forms = ""
+    replace_forms = ""
     for image in images:
         image_id = int(image["id"])
-        preview = f"{BASE_PATH}/sections/image?image_id={image_id}"
+        image_path = Path(image.get("file_path") or "")
+        image_exists = image_path.is_file()
+        preview = f"{BASE_PATH}/sections/image?image_id={image_id}" if image_exists else SECTION_IMAGE_FALLBACK_URL
+        missing_note = "" if image_exists else "<p class='muted'>Файл не найден, показан шаблон.</p>"
         image_items += (
             "<div class='card'>"
             f"<img src='{preview}' alt='' style='width:100%;max-width:220px;height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--line)'/>"
             f"<p class='muted'>{_escape(image.get('original_name') or Path(image.get('file_path') or '').name)}</p>"
+            f"{missing_note}"
             f"<label>Порядок</label><input type='number' min='1' max='{MAX_SECTION_IMAGES}' name='order_{image_id}' value='{_escape(image.get('sort_order'))}' form='section-image-order'/>"
+            f"<label>Заменить</label><p><input type='file' name='image' accept='image/*' form='section-image-replace-{image_id}'/></p>"
+            f"<p><button form='section-image-replace-{image_id}'>Заменить</button></p>"
             f"<p><button class='danger' form='section-image-delete-{image_id}' onclick=\"return confirm('Удалить изображение?')\">Удалить</button></p>"
             "</div>"
         )
         delete_forms += (
             f"<form id='section-image-delete-{image_id}' method='post' action='{BASE_PATH}/sections/images/delete'>"
+            f"<input type='hidden' name='image_id' value='{image_id}'/>"
+            f"<input type='hidden' name='section_id' value='{sec_id}'/>"
+            "</form>"
+        )
+        replace_forms += (
+            f"<form id='section-image-replace-{image_id}' method='post' enctype='multipart/form-data' action='{BASE_PATH}/sections/images/replace'>"
             f"<input type='hidden' name='image_id' value='{image_id}'/>"
             f"<input type='hidden' name='section_id' value='{sec_id}'/>"
             "</form>"
@@ -741,7 +774,7 @@ async def sections_edit(request: web.Request) -> web.Response:
         f"<form id='section-image-order' method='post' action='{BASE_PATH}/sections/images/order'>"
         f"<input type='hidden' name='section_id' value='{sec_id}'/>"
         f"<div class='grid' style='margin-top:14px'>{image_items or empty_images}</div>"
-        f"{'<p><button>Сохранить порядок</button></p>' if images else ''}</form>{delete_forms}</section>"
+        f"{'<p><button>Сохранить порядок</button></p>' if images else ''}</form>{delete_forms}{replace_forms}</section>"
     )
     body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Сохранить</button></form></section>{images_block}"
     return _page("Редактировать раздел", body)
@@ -762,7 +795,7 @@ async def sections_image(request: web.Request) -> web.StreamResponse:
         raise web.HTTPNotFound(text="Image not found")
     path = Path(image["file_path"])
     if not path.is_file():
-        raise web.HTTPNotFound(text="Image file not found")
+        raise web.HTTPFound(SECTION_IMAGE_FALLBACK_URL)
     return web.FileResponse(path)
 
 
@@ -790,6 +823,31 @@ async def sections_images_order(request: web.Request) -> web.Response:
         except (TypeError, ValueError):
             continue
     await update_section_images_order(db, section_id, image_orders)
+    raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
+
+
+async def sections_images_replace(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    data = await request.post()
+    section_id = int(data.get("section_id"))
+    image_id = int(data.get("image_id"))
+    upload = data.get("image")
+    if not isinstance(upload, FileField) or not upload.filename:
+        raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
+    path = _save_section_image_file(upload)
+    if not path:
+        raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
+    old_image = await update_section_image_file(
+        db,
+        image_id,
+        str(path),
+        upload.filename,
+    )
+    if old_image:
+        _remove_file(old_image.get("file_path"))
+        await update_section_images_order(db, section_id, {})
+    else:
+        _remove_file(str(path))
     raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
 
 
@@ -878,6 +936,10 @@ async def data_page(request: web.Request) -> web.Response:
         notice = f"<section class='card'><strong>{'Готово' if kind == 'ok' else 'Ошибка'}.</strong> {_escape(text)}</section>"
     db_path = Path(db.path)
     size = db_path.stat().st_size if db_path.exists() else 0
+    image_count_row = await db.fetchone("SELECT COUNT(1) as count FROM section_images")
+    image_record_count = int(image_count_row["count"]) if image_count_row else 0
+    image_files = _section_image_files()
+    image_files_size = sum(path.stat().st_size for path in image_files)
     body = (
         "<div class='top'><div><h2>Данные и резервные копии</h2>"
         "<div class='muted'>Ручное сохранение и восстановление файла базы данных бота.</div></div></div>"
@@ -885,10 +947,14 @@ async def data_page(request: web.Request) -> web.Response:
         "<section class='grid'>"
         f"<div class='card'><div class='muted'>Файл базы</div><div class='stat'>{_escape(db_path.name)}</div><div class='muted'>{_escape(db_path)}</div></div>"
         f"<div class='card'><div class='muted'>Размер</div><div class='stat'>{size // 1024} КБ</div></div>"
+        f"<div class='card'><div class='muted'>Изображения разделов</div><div class='stat'>{len(image_files)}</div><div class='muted'>Записей в базе: {image_record_count}. Размер файлов: {image_files_size // 1024} КБ.</div></div>"
         "</section>"
         "<section class='card'><h3>Скачать резервную копию</h3>"
         "<p class='muted'>Будет создан консистентный SQLite-снимок текущей базы со всеми данными бота.</p>"
         f"<p><a class='button' href='{BASE_PATH}/data/export'>Скачать базу данных</a></p></section>"
+        "<section class='card'><h3>Скачать изображения</h3>"
+        "<p class='muted'>Архив включает файлы из папки изображений разделов. Записи базы без файла в архив не попадут.</p>"
+        f"<p><a class='button' href='{BASE_PATH}/data/images/export'>Скачать архив изображений</a></p></section>"
         "<section class='card'><h3>Восстановить из файла</h3>"
         "<p class='muted'>Загруженный файл пройдет проверку. После успешной проверки текущая база будет заменена выбранной копией.</p>"
         f"<form method='post' enctype='multipart/form-data' action='{BASE_PATH}/data/restore'>"
@@ -897,6 +963,30 @@ async def data_page(request: web.Request) -> web.Response:
         "</form></section>"
     )
     return _page("Данные", body)
+
+
+async def data_images_export(request: web.Request) -> web.Response:
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    filename = f"niko-gate-section-images-{timestamp}.zip"
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in _section_image_files():
+                archive.write(path, f"section_images/{path.name}")
+        payload = temp_path.read_bytes()
+    finally:
+        if temp_path and temp_path.exists():
+            temp_path.unlink()
+    return web.Response(
+        body=payload,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+        content_type="application/zip",
+    )
 
 
 async def data_export(request: web.Request) -> web.Response:
@@ -1017,6 +1107,7 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_get(f"{BASE_PATH}/sections/image", sections_image)
     app.router.add_post(f"{BASE_PATH}/sections/images/add", sections_images_add)
     app.router.add_post(f"{BASE_PATH}/sections/images/order", sections_images_order)
+    app.router.add_post(f"{BASE_PATH}/sections/images/replace", sections_images_replace)
     app.router.add_post(f"{BASE_PATH}/sections/images/delete", sections_images_delete)
     app.router.add_post(f"{BASE_PATH}/sections/delete", sections_delete)
     app.router.add_post(f"{BASE_PATH}/sections/toggle", sections_toggle)
@@ -1024,6 +1115,7 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_post(f"{BASE_PATH}/content/save", content_save)
     app.router.add_get(f"{BASE_PATH}/data", data_page)
     app.router.add_get(f"{BASE_PATH}/data/export", data_export)
+    app.router.add_get(f"{BASE_PATH}/data/images/export", data_images_export)
     app.router.add_post(f"{BASE_PATH}/data/restore", data_restore)
     app.router.add_get(f"{BASE_PATH}/logs", logs_page)
     app.router.add_get(f"{BASE_PATH}/dialogs", chat_page)
