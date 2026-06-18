@@ -11,7 +11,7 @@ from app.services.messages import link_owner_message, record_message
 from app.services.users import increment_message_count, increment_guest_messages
 from app.utils.telegram import linked_user_name_with_id, user_tg_link
 
-TEXT_SEPARATOR = "————————"
+TEXT_SEPARATOR = "———————————————————————"
 
 
 def _user_title(user: dict, fallback_id: int) -> str:
