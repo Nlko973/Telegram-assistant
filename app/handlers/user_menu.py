@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.filters import BaseFilter
 from aiogram.fsm.context import FSMContext
+from aiogram.types import FSInputFile, InputMediaPhoto
 from aiogram.types import CallbackQuery, Message
 from aiogram.types import ReplyKeyboardRemove
 
@@ -29,7 +31,12 @@ from app.services.requests import (
     get_pending_request_for_user,
     request_type_label,
 )
-from app.services.sections import can_role_access_section, get_section, list_sections
+from app.services.sections import (
+    can_role_access_section,
+    get_section,
+    list_section_images,
+    list_sections,
+)
 from app.services.settings import get_setting
 from app.services.users import get_user
 from app.states.user import UserStates
@@ -37,6 +44,7 @@ from app.utils.telegram import linked_user_name_with_id, user_tg_link
 
 
 router = Router()
+SECTION_CAPTION_LIMIT = 1024
 
 async def get_updated_menu(db, user_id: int):
     user = await get_user(db, user_id)
@@ -140,7 +148,34 @@ async def handle_section_open(callback: CallbackQuery, db_user: dict, db) -> Non
         await callback.answer("Раздел недоступен для вашей роли.", show_alert=True)
         return
 
-    await callback.message.answer(f"<b>{section['title']}</b>\n{section['content']}", reply_markup=reply_markup)
+    text = f"<b>{section['title']}</b>\n{section['content']}"
+    images = await list_section_images(db, section["id"])
+    existing_images = [
+        image for image in images if image.get("file_path") and Path(image["file_path"]).is_file()
+    ]
+    if not existing_images:
+        await callback.message.answer(text, reply_markup=reply_markup)
+    elif len(existing_images) == 1:
+        await callback.message.answer_photo(
+            FSInputFile(existing_images[0]["file_path"]),
+            caption=text if len(text) <= SECTION_CAPTION_LIMIT else None,
+            reply_markup=reply_markup if len(text) <= SECTION_CAPTION_LIMIT else None,
+        )
+        if len(text) > SECTION_CAPTION_LIMIT:
+            await callback.message.answer(text, reply_markup=reply_markup)
+    else:
+        use_caption = len(text) <= SECTION_CAPTION_LIMIT
+        media = []
+        for index, image in enumerate(existing_images[:10]):
+            media.append(
+                InputMediaPhoto(
+                    media=FSInputFile(image["file_path"]),
+                    caption=text if use_caption and index == 0 else None,
+                )
+            )
+        await callback.message.answer_media_group(media)
+        if not use_caption:
+            await callback.message.answer(text, reply_markup=reply_markup)
     await callback.answer()
 
 

@@ -6,6 +6,7 @@ from app.utils.time import utcnow_iso
 
 
 SECTION_ACCESS_ROLES = ("guest", "approved", "premium")
+MAX_SECTION_IMAGES = 10
 ROLE_LEVELS = {
     Role.GUEST: 0,
     Role.APPROVED: 1,
@@ -77,9 +78,97 @@ async def get_section(db: Database, section_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+async def list_section_images(db: Database, section_id: int) -> list[dict]:
+    rows = await db.fetchall(
+        """
+        SELECT *
+        FROM section_images
+        WHERE section_id = ?
+        ORDER BY sort_order ASC, id ASC
+        """,
+        section_id,
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_section_image(db: Database, image_id: int) -> dict | None:
+    row = await db.fetchone("SELECT * FROM section_images WHERE id = ?", image_id)
+    return dict(row) if row else None
+
+
+async def count_section_images(db: Database, section_id: int) -> int:
+    row = await db.fetchone(
+        "SELECT COUNT(1) as count FROM section_images WHERE section_id = ?",
+        section_id,
+    )
+    return int(row["count"]) if row else 0
+
+
+async def add_section_image(
+    db: Database,
+    section_id: int,
+    file_path: str,
+    original_name: str | None,
+    sort_order: int | None = None,
+) -> int:
+    if sort_order is None:
+        row = await db.fetchone(
+            "SELECT COALESCE(MAX(sort_order), 0) + 1 as next_order FROM section_images WHERE section_id = ?",
+            section_id,
+        )
+        sort_order = int(row["next_order"]) if row else 1
+    await db.execute(
+        """
+        INSERT INTO section_images (section_id, file_path, original_name, sort_order, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        section_id,
+        file_path,
+        original_name,
+        sort_order,
+        utcnow_iso(),
+    )
+    row = await db.fetchone("SELECT last_insert_rowid() as id")
+    return int(row["id"]) if row else 0
+
+
+async def update_section_images_order(
+    db: Database, section_id: int, image_orders: dict[int, int]
+) -> None:
+    images = await list_section_images(db, section_id)
+    normalized = []
+    for image in images:
+        image_id = int(image["id"])
+        normalized.append((max(1, image_orders.get(image_id, image["sort_order"])), image_id))
+    normalized.sort(key=lambda item: (item[0], item[1]))
+    for index, (_, image_id) in enumerate(normalized, start=1):
+        await db.execute(
+            "UPDATE section_images SET sort_order = ? WHERE id = ? AND section_id = ?",
+            index,
+            image_id,
+            section_id,
+        )
+
+
+async def delete_section_image(db: Database, image_id: int) -> dict | None:
+    image = await get_section_image(db, image_id)
+    if not image:
+        return None
+    await db.execute("DELETE FROM section_images WHERE id = ?", image_id)
+    return image
+
+
+async def delete_section(db: Database, section_id: int) -> dict | None:
+    section = await get_section(db, section_id)
+    if not section:
+        return None
+    await db.execute("DELETE FROM sections WHERE id = ?", section_id)
+    return section
+
+
 async def add_section(
     db: Database, title: str, content: str, access_role: str
-) -> None:
+) -> int:
     access_role = normalize_access_role(access_role)
     now = utcnow_iso()
     await db.execute(
@@ -94,6 +183,8 @@ async def add_section(
         now,
         now,
     )
+    row = await db.fetchone("SELECT last_insert_rowid() as id")
+    return int(row["id"]) if row else 0
 
 
 async def update_section(

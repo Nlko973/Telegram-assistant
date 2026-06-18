@@ -22,7 +22,23 @@ from app.services.conversations import list_conversations, set_status, touch_con
 from app.services.messages import list_messages_global, list_user_messages, record_message
 from app.services.permissions import grant_permission, resolve_permissions, revoke_permission
 from app.services.requests import get_request, list_requests, resolve_request
-from app.services.sections import add_section, ensure_default_sections, get_section, list_sections, section_access_label, toggle_section, update_section
+from app.services.sections import (
+    MAX_SECTION_IMAGES,
+    add_section,
+    add_section_image,
+    count_section_images,
+    delete_section,
+    delete_section_image,
+    ensure_default_sections,
+    get_section,
+    get_section_image,
+    list_section_images,
+    list_sections,
+    section_access_label,
+    toggle_section,
+    update_section,
+    update_section_images_order,
+)
 from app.services.settings import get_settings, set_setting
 from app.services.users import ban_user, ensure_manual_user, get_user, list_bans, list_users, reset_guest_messages, set_role, unban_user, update_user_profile
 
@@ -76,6 +92,62 @@ def _client_ip(request: web.Request) -> str:
 
 def _escape(value: object) -> str:
     return html.escape(str(value)) if value is not None else ""
+
+
+SECTION_IMAGE_DIR = Path("other") / "section_images"
+SECTION_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+
+
+def _section_image_path(filename: str) -> Path:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SECTION_IMAGE_EXTENSIONS:
+        suffix = ".jpg"
+    SECTION_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    return SECTION_IMAGE_DIR / f"{secrets.token_urlsafe(16)}{suffix}"
+
+
+def _is_image_upload(upload: FileField) -> bool:
+    suffix = Path(upload.filename or "").suffix.lower()
+    return suffix in SECTION_IMAGE_EXTENSIONS
+
+
+def _remove_file(path: str | None) -> None:
+    if not path:
+        return
+    target = Path(path)
+    try:
+        if target.is_file():
+            target.unlink()
+    except OSError:
+        pass
+
+
+async def _save_section_image_uploads(
+    db: Database, section_id: int, uploads: Iterable[object]
+) -> int:
+    saved = 0
+    existing_count = await count_section_images(db, section_id)
+    for upload in uploads:
+        if existing_count + saved >= MAX_SECTION_IMAGES:
+            break
+        if not isinstance(upload, FileField) or not upload.filename:
+            continue
+        if not _is_image_upload(upload):
+            continue
+        payload = upload.file.read()
+        if not payload:
+            continue
+        path = _section_image_path(upload.filename)
+        path.write_bytes(payload)
+        await add_section_image(
+            db,
+            section_id,
+            str(path),
+            upload.filename,
+            existing_count + saved + 1,
+        )
+        saved += 1
+    return saved
 
 
 def _auth_state(request: web.Request) -> dict:
@@ -585,11 +657,13 @@ async def sections_page(request: web.Request) -> web.Response:
     rows = []
     for section in sections:
         sec_id = section["id"]
-        actions = f"<a class='button secondary' href='{BASE_PATH}/sections/edit?section_id={sec_id}'>Изменить</a> <form class='inline' method='post' action='{BASE_PATH}/sections/toggle'><input type='hidden' name='section_id' value='{sec_id}'/><input type='hidden' name='is_active' value='{'0' if section['is_active'] else '1'}'/><button>{'Отключить' if section['is_active'] else 'Включить'}</button></form>"
+        image_count = await count_section_images(db, sec_id)
+        actions = f"<a class='button secondary' href='{BASE_PATH}/sections/edit?section_id={sec_id}'>Изменить</a> <form class='inline' method='post' action='{BASE_PATH}/sections/toggle'><input type='hidden' name='section_id' value='{sec_id}'/><input type='hidden' name='is_active' value='{'0' if section['is_active'] else '1'}'/><button>{'Отключить' if section['is_active'] else 'Включить'}</button></form> <form class='inline' method='post' action='{BASE_PATH}/sections/delete'><input type='hidden' name='section_id' value='{sec_id}'/><button class='danger' onclick=\"return confirm('Удалить раздел и все его изображения?')\">Удалить</button></form>"
         rows.append((
             _escape(sec_id),
             _escape(section.get("title")),
             _escape(section_access_label(section.get("access_role"))),
+            _escape(image_count),
             "да" if section.get("is_active") else "нет",
             actions,
         ))
@@ -600,8 +674,8 @@ async def sections_page(request: web.Request) -> web.Response:
         "<option value='premium'>Premium и владелец</option>"
         "</select>"
     )
-    add_form = f"<section class='card'><h3>Новый раздел</h3><form method='post' action='{BASE_PATH}/sections/add'><p><input name='title' placeholder='Название' required/></p><p><textarea name='content' placeholder='Контент'></textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Добавить</button></form></section>"
-    body = "<div class='top'><h2>Разделы</h2></div>" + _table(["ID", "Название", "Доступ", "Активен", "Действия"], rows) + add_form
+    add_form = f"<section class='card'><h3>Новый раздел</h3><form method='post' enctype='multipart/form-data' action='{BASE_PATH}/sections/add'><p><input name='title' placeholder='Название' required/></p><p><textarea name='content' placeholder='Контент'></textarea></p><label>Доступен для ролей</label><p>{role_select}</p><label>Изображения</label><p><input type='file' name='images' accept='image/*' multiple/></p><p class='muted'>Можно добавить от 1 до {MAX_SECTION_IMAGES} изображений или оставить раздел без изображений.</p><button>Добавить</button></form></section>"
+    body = "<div class='top'><h2>Разделы</h2></div>" + _table(["ID", "Название", "Доступ", "Изображения", "Активен", "Действия"], rows) + add_form
     return _page("Разделы", body)
 
 
@@ -611,7 +685,13 @@ async def sections_add(request: web.Request) -> web.Response:
     title = (data.get("title") or "").strip()
     if not title:
         raise web.HTTPBadRequest(text="Title required")
-    await add_section(db, title, (data.get("content") or "").strip(), data.get("access_role") or "guest")
+    section_id = await add_section(
+        db,
+        title,
+        (data.get("content") or "").strip(),
+        data.get("access_role") or "guest",
+    )
+    await _save_section_image_uploads(db, section_id, data.getall("images", []))
     raise web.HTTPFound(f"{BASE_PATH}/sections")
 
 
@@ -629,7 +709,41 @@ async def sections_edit(request: web.Request) -> web.Response:
         f"<option value='premium' {'selected' if access_role == 'premium' else ''}>Premium и владелец</option>"
         "</select>"
     )
-    body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Сохранить</button></form></section>"
+    images = await list_section_images(db, sec_id)
+    image_count = len(images)
+    image_items = ""
+    delete_forms = ""
+    for image in images:
+        image_id = int(image["id"])
+        preview = f"{BASE_PATH}/sections/image?image_id={image_id}"
+        image_items += (
+            "<div class='card'>"
+            f"<img src='{preview}' alt='' style='width:100%;max-width:220px;height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--line)'/>"
+            f"<p class='muted'>{_escape(image.get('original_name') or Path(image.get('file_path') or '').name)}</p>"
+            f"<label>Порядок</label><input type='number' min='1' max='{MAX_SECTION_IMAGES}' name='order_{image_id}' value='{_escape(image.get('sort_order'))}' form='section-image-order'/>"
+            f"<p><button class='danger' form='section-image-delete-{image_id}' onclick=\"return confirm('Удалить изображение?')\">Удалить</button></p>"
+            "</div>"
+        )
+        delete_forms += (
+            f"<form id='section-image-delete-{image_id}' method='post' action='{BASE_PATH}/sections/images/delete'>"
+            f"<input type='hidden' name='image_id' value='{image_id}'/>"
+            f"<input type='hidden' name='section_id' value='{sec_id}'/>"
+            "</form>"
+        )
+    empty_images = '<p class="muted">Изображений пока нет.</p>'
+    images_block = (
+        f"<section class='card'><h3>Изображения</h3>"
+        f"<p class='muted'>Сейчас: {image_count} из {MAX_SECTION_IMAGES}. Можно не использовать изображения вообще.</p>"
+        f"<form method='post' enctype='multipart/form-data' action='{BASE_PATH}/sections/images/add'>"
+        f"<input type='hidden' name='section_id' value='{sec_id}'/>"
+        "<label>Добавить изображения</label><p><input type='file' name='images' accept='image/*' multiple/></p>"
+        "<button>Загрузить</button></form>"
+        f"<form id='section-image-order' method='post' action='{BASE_PATH}/sections/images/order'>"
+        f"<input type='hidden' name='section_id' value='{sec_id}'/>"
+        f"<div class='grid' style='margin-top:14px'>{image_items or empty_images}</div>"
+        f"{'<p><button>Сохранить порядок</button></p>' if images else ''}</form>{delete_forms}</section>"
+    )
+    body = f"<div class='top'><h2>Редактировать раздел</h2></div><section class='card'><form method='post' action='{BASE_PATH}/sections/update'><input type='hidden' name='section_id' value='{sec_id}'/><p><input name='title' value='{_escape(section.get('title'))}' required/></p><p><textarea name='content'>{_escape(section.get('content') or '')}</textarea></p><label>Доступен для ролей</label><p>{role_select}</p><button>Сохранить</button></form></section>{images_block}"
     return _page("Редактировать раздел", body)
 
 
@@ -638,6 +752,56 @@ async def sections_update(request: web.Request) -> web.Response:
     data = await request.post()
     await update_section(db, int(data.get("section_id")), (data.get("title") or "").strip(), (data.get("content") or "").strip(), data.get("access_role") or "guest")
     raise web.HTTPFound(f"{BASE_PATH}/sections")
+
+
+async def sections_image(request: web.Request) -> web.StreamResponse:
+    db = await _get_db(request)
+    image_id = int(request.query.get("image_id"))
+    image = await get_section_image(db, image_id)
+    if not image:
+        raise web.HTTPNotFound(text="Image not found")
+    path = Path(image["file_path"])
+    if not path.is_file():
+        raise web.HTTPNotFound(text="Image file not found")
+    return web.FileResponse(path)
+
+
+async def sections_images_add(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    data = await request.post()
+    section_id = int(data.get("section_id"))
+    section = await get_section(db, section_id)
+    if not section:
+        raise web.HTTPNotFound(text="Section not found")
+    await _save_section_image_uploads(db, section_id, data.getall("images", []))
+    raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
+
+
+async def sections_images_order(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    data = await request.post()
+    section_id = int(data.get("section_id"))
+    image_orders: dict[int, int] = {}
+    for key, value in data.items():
+        if not key.startswith("order_"):
+            continue
+        try:
+            image_orders[int(key.removeprefix("order_"))] = int(value)
+        except (TypeError, ValueError):
+            continue
+    await update_section_images_order(db, section_id, image_orders)
+    raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
+
+
+async def sections_images_delete(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    data = await request.post()
+    section_id = int(data.get("section_id"))
+    image = await delete_section_image(db, int(data.get("image_id")))
+    if image:
+        _remove_file(image.get("file_path"))
+        await update_section_images_order(db, section_id, {})
+    raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
 
 
 async def sections_toggle(request: web.Request) -> web.Response:
@@ -830,6 +994,10 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_post(f"{BASE_PATH}/sections/add", sections_add)
     app.router.add_get(f"{BASE_PATH}/sections/edit", sections_edit)
     app.router.add_post(f"{BASE_PATH}/sections/update", sections_update)
+    app.router.add_get(f"{BASE_PATH}/sections/image", sections_image)
+    app.router.add_post(f"{BASE_PATH}/sections/images/add", sections_images_add)
+    app.router.add_post(f"{BASE_PATH}/sections/images/order", sections_images_order)
+    app.router.add_post(f"{BASE_PATH}/sections/images/delete", sections_images_delete)
     app.router.add_post(f"{BASE_PATH}/sections/toggle", sections_toggle)
     app.router.add_get(f"{BASE_PATH}/content", content_page)
     app.router.add_post(f"{BASE_PATH}/content/save", content_save)
