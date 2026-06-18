@@ -3,6 +3,16 @@ from __future__ import annotations
 from app.database.db import Database
 from app.utils.time import utcnow_iso
 
+REQUEST_TYPE_LABELS = {
+    "access": "заявка",
+    "premium": "Premium-доступ",
+    "open_dm": "открытие ЛС",
+}
+
+
+def request_type_label(request_type: str | None) -> str:
+    return REQUEST_TYPE_LABELS.get(request_type or "", request_type or "заявка")
+
 
 async def create_request(
     db: Database, user_id: int, request_type: str, message: str | None

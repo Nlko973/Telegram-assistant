@@ -18,7 +18,12 @@ from app.permissions.definitions import Role
 from app.services.audit import list_recent_actions, log_action
 from app.services.conversations import list_conversations, set_status
 from app.services.messages import export_user_messages, list_messages_global, list_user_messages
-from app.services.requests import get_request, list_pending_requests, resolve_request
+from app.services.requests import (
+    get_request,
+    list_pending_requests,
+    request_type_label,
+    resolve_request,
+)
 from app.services.sections import (
     add_section,
     ensure_default_sections,
@@ -35,7 +40,7 @@ from app.services.users import (
     unban_user,
 )
 from app.states.admin import AdminStates
-from app.utils.telegram import linked_user_name_with_id
+from app.utils.telegram import linked_user_name_with_id, user_tg_link
 
 
 router = Router()
@@ -325,7 +330,8 @@ async def handle_admin_requests(callback: CallbackQuery, db_user: dict, db) -> N
     await callback.message.answer(
         f"<b>Заявка #{request['id']}</b>\n"
         f"Пользователь: {linked_user_name_with_id(request, request['user_id'])}\n"
-        f"Тип: {html.escape(request['request_type'])}\n"
+        f"Ссылка: {html.escape(user_tg_link(request, request['user_id']))}\n"
+        f"Тип: {html.escape(request_type_label(request['request_type']))}\n"
         f"Сообщение: {html.escape(request['message'] or '—')}",
         reply_markup=request_actions(request["id"]),
     )

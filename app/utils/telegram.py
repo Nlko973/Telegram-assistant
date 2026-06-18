@@ -23,3 +23,9 @@ def linked_user_name_with_id(
     user = user or {}
     user_id = int(user.get("user_id") or user.get("id") or fallback_id or 0)
     return f"{linked_user_name(user, user_id)} (<code>{user_id}</code>)"
+
+
+def user_tg_link(user: dict[str, Any] | None = None, fallback_id: int | None = None) -> str:
+    user = user or {}
+    user_id = int(user.get("user_id") or user.get("id") or fallback_id or 0)
+    return f"tg://user?id={user_id}"

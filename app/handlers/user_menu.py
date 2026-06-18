@@ -24,12 +24,16 @@ from app.keyboards.user import (
 from app.permissions.definitions import Permission, Role
 from app.relay.relay import relay_user_message
 from app.services.permissions import resolve_permissions, user_has_permission
-from app.services.requests import create_request, get_pending_request_for_user
+from app.services.requests import (
+    create_request,
+    get_pending_request_for_user,
+    request_type_label,
+)
 from app.services.sections import can_role_access_section, get_section, list_sections
 from app.services.settings import get_setting
 from app.services.users import get_user
 from app.states.user import UserStates
-from app.utils.telegram import linked_user_name_with_id
+from app.utils.telegram import linked_user_name_with_id, user_tg_link
 
 
 router = Router()
@@ -40,13 +44,6 @@ async def get_updated_menu(db, user_id: int):
     permissions = set(await resolve_permissions(db, user_id, role))
     return main_menu(role, permissions), role, permissions
 
-REQUEST_TYPE_LABELS = {
-    "access": "заявка",
-    "premium": "premium доступ",
-    "open_dm": "открытие ЛС",
-}
-
-
 class NonOwnerFilter(BaseFilter):
     async def __call__(self, message: Message, db_user: dict | None = None) -> bool:
         if not db_user:
@@ -55,7 +52,7 @@ class NonOwnerFilter(BaseFilter):
 
 
 def _pending_request_text(pending: dict) -> str:
-    label = REQUEST_TYPE_LABELS.get(pending.get("request_type"), "заявка")
+    label = request_type_label(pending.get("request_type"))
     return (
         f"У вас уже есть активная заявка #{pending['id']} ({label}). "
         "Дождитесь рассмотрения."
@@ -209,7 +206,8 @@ async def handle_request_text(
         config.owner_id,
         f"Новая заявка #{request_id}\n"
         f"Пользователь: {linked_user_name_with_id(db_user)}\n"
-        f"Тип: {html.escape(request_type)}\n"
+        f"Ссылка: {html.escape(user_tg_link(db_user))}\n"
+        f"Тип: {html.escape(request_type_label(request_type))}\n"
         f"Сообщение: {html.escape(message.text)}",
         reply_markup=request_actions(request_id),
     )
