@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -33,6 +35,7 @@ from app.services.users import (
     unban_user,
 )
 from app.states.admin import AdminStates
+from app.utils.telegram import linked_user_name_with_id
 
 
 router = Router()
@@ -321,9 +324,9 @@ async def handle_admin_requests(callback: CallbackQuery, db_user: dict, db) -> N
     request = requests[0]
     await callback.message.answer(
         f"<b>Заявка #{request['id']}</b>\n"
-        f"Пользователь: {request['user_id']}\n"
-        f"Тип: {request['request_type']}\n"
-        f"Сообщение: {request['message'] or '—'}",
+        f"Пользователь: {linked_user_name_with_id(request, request['user_id'])}\n"
+        f"Тип: {html.escape(request['request_type'])}\n"
+        f"Сообщение: {html.escape(request['message'] or '—')}",
         reply_markup=request_actions(request["id"]),
     )
     await callback.answer()

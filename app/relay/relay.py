@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import html
-
 from aiogram import Bot
 from aiogram.types import Message
 
@@ -9,18 +7,11 @@ from app.database.db import Database
 from app.services.conversations import touch_conversation
 from app.services.messages import link_owner_message, record_message
 from app.services.users import increment_message_count, increment_guest_messages
+from app.utils.telegram import linked_user_name_with_id
 
 
 def _user_title(user: dict, fallback_id: int) -> str:
-    full_name = " ".join(
-        part for part in (user.get("first_name"), user.get("last_name")) if part
-    )
-    username = user.get("username")
-    title = full_name or (f"@{username}" if username else f"ID {fallback_id}")
-    details = [f"ID: <code>{fallback_id}</code>"]
-    if username:
-        details.append(f"@{html.escape(username)}")
-    return f"Сообщение от <b>{html.escape(title)}</b>\n" + " · ".join(details)
+    return "Сообщение от\n" + linked_user_name_with_id(user, fallback_id)
 
 
 async def relay_user_message(

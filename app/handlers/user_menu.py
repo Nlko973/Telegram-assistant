@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
 from aiogram.filters import BaseFilter
 from aiogram.fsm.context import FSMContext
@@ -27,6 +29,7 @@ from app.services.sections import can_role_access_section, get_section, list_sec
 from app.services.settings import get_setting
 from app.services.users import get_user
 from app.states.user import UserStates
+from app.utils.telegram import linked_user_name_with_id
 
 
 router = Router()
@@ -205,9 +208,9 @@ async def handle_request_text(
     await bot.send_message(
         config.owner_id,
         f"Новая заявка #{request_id}\n"
-        f"Пользователь: {db_user['id']}\n"
-        f"Тип: {request_type}\n"
-        f"Сообщение: {message.text}",
+        f"Пользователь: {linked_user_name_with_id(db_user)}\n"
+        f"Тип: {html.escape(request_type)}\n"
+        f"Сообщение: {html.escape(message.text)}",
         reply_markup=request_actions(request_id),
     )
 
