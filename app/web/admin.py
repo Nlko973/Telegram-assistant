@@ -804,6 +804,26 @@ async def sections_images_delete(request: web.Request) -> web.Response:
     raise web.HTTPFound(f"{BASE_PATH}/sections/edit?section_id={section_id}")
 
 
+async def sections_delete(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    config = await _get_config(request)
+    data = await request.post()
+    section_id = int(data.get("section_id"))
+    images = await list_section_images(db, section_id)
+    section = await delete_section(db, section_id)
+    if section:
+        for image in images:
+            _remove_file(image.get("file_path"))
+        await log_action(
+            db,
+            config.owner_id,
+            "web_delete_section",
+            section_id,
+            section.get("title"),
+        )
+    raise web.HTTPFound(f"{BASE_PATH}/sections")
+
+
 async def sections_toggle(request: web.Request) -> web.Response:
     db = await _get_db(request)
     data = await request.post()
@@ -998,6 +1018,7 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_post(f"{BASE_PATH}/sections/images/add", sections_images_add)
     app.router.add_post(f"{BASE_PATH}/sections/images/order", sections_images_order)
     app.router.add_post(f"{BASE_PATH}/sections/images/delete", sections_images_delete)
+    app.router.add_post(f"{BASE_PATH}/sections/delete", sections_delete)
     app.router.add_post(f"{BASE_PATH}/sections/toggle", sections_toggle)
     app.router.add_get(f"{BASE_PATH}/content", content_page)
     app.router.add_post(f"{BASE_PATH}/content/save", content_save)
