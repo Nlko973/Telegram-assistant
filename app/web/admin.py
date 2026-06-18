@@ -738,7 +738,8 @@ async def sections_edit(request: web.Request) -> web.Response:
         image_id = int(image["id"])
         image_path = Path(image.get("file_path") or "")
         image_exists = image_path.is_file()
-        preview = f"{BASE_PATH}/sections/image?image_id={image_id}" if image_exists else SECTION_IMAGE_FALLBACK_URL
+        image_version = image_path.stat().st_mtime_ns if image_exists else ""
+        preview = f"{BASE_PATH}/sections/image?image_id={image_id}&v={image_version}" if image_exists else SECTION_IMAGE_FALLBACK_URL
         missing_note = "" if image_exists else "<p class='muted'>Файл не найден, показан шаблон.</p>"
         image_items += (
             "<div class='card'>"
@@ -746,8 +747,8 @@ async def sections_edit(request: web.Request) -> web.Response:
             f"<p class='muted'>{_escape(image.get('original_name') or Path(image.get('file_path') or '').name)}</p>"
             f"{missing_note}"
             f"<label>Порядок</label><input type='number' min='1' max='{MAX_SECTION_IMAGES}' name='order_{image_id}' value='{_escape(image.get('sort_order'))}' form='section-image-order'/>"
-            f"<label>Заменить</label><p><input type='file' name='image' accept='image/*' form='section-image-replace-{image_id}'/></p>"
-            f"<p><button form='section-image-replace-{image_id}'>Заменить</button></p>"
+            f"<label>Заменить</label><p><input type='file' name='image' accept='image/*' form='section-image-replace-{image_id}' onchange=\"this.closest('.card').querySelector('[data-replace-button]').style.display=this.files.length?'inline-flex':'none'\"/></p>"
+            f"<p><button data-replace-button style='display:none' form='section-image-replace-{image_id}'>Заменить</button></p>"
             f"<p><button class='danger' form='section-image-delete-{image_id}' onclick=\"return confirm('Удалить изображение?')\">Удалить</button></p>"
             "</div>"
         )
@@ -796,7 +797,7 @@ async def sections_image(request: web.Request) -> web.StreamResponse:
     path = Path(image["file_path"])
     if not path.is_file():
         raise web.HTTPFound(SECTION_IMAGE_FALLBACK_URL)
-    return web.FileResponse(path)
+    return web.FileResponse(path, headers={"Cache-Control": "no-store"})
 
 
 async def sections_images_add(request: web.Request) -> web.Response:
