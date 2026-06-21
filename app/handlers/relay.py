@@ -8,6 +8,7 @@ from aiogram.types import Message
 from app.permissions.definitions import Role
 from app.relay.relay import relay_owner_message
 from app.services.messages import get_link_by_owner_message
+from app.services.users import reset_guest_messages
 from app.states.admin import AdminStates
 
 
@@ -42,4 +43,5 @@ async def handle_owner_replies(
         )
         if link:
             await relay_owner_message(message.bot, db, message, link["user_id"])
+            await reset_guest_messages(db, link["user_id"])
             await message.answer("Ответ отправлен пользователю.")
