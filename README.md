@@ -1,20 +1,24 @@
+
 # Niko Gate
 
-Приватный Telegram-бот для владельца, реализующий роли, заявки и relay-переписку.
+> 🌐 Language Notice: Bot interface and web admin panel are available in Russian (RU).
 
-## Где указывать ID владельца и токен бота
+Private Telegram bot for the owner, implementing roles, requests, and relay messaging.
 
-1. Создайте файл `.env` рядом с `requirements.txt`.
-2. Укажите параметры:
+## Where to set BOT token and owner ID
+
+1. Create a `.env` file next to `requirements.txt`.
+2. Set parameters:
    ```env
-   BOT_TOKEN=ваш_токен_бота
-   OWNER_ID=ваш_telegram_id
+   BOT_TOKEN=your_bot_token
+   OWNER_ID=your_telegram_id
    ```
-3. ID владельца можно получить у @userinfobot в Telegram.
 
-Полный пример доступен в `.env.example`.
+3. You can get your Telegram ID using @userinfobot in Telegram.
 
-## Локальный запуск
+A full example is available in `.env.example`.
+
+## Local run
 
 ```bash
 python -m venv .venv
@@ -22,30 +26,33 @@ python -m venv .venv
 python run.py
 ```
 
-`run.py` проверит зависимости из `requirements.txt`, установит отсутствующие или неподходящие версии и запустит приложение.
+`run.py` will check dependencies from `requirements.txt`, install missing or incompatible versions if needed, and start the application.
 
-## Установка на сервер (Ubuntu)
+## Server deployment (Ubuntu)
 
-1. Установите зависимости:
+1. Install dependencies:
+
    ```bash
    sudo apt update
    sudo apt install -y python3.11 python3.11-venv git
    ```
-2. Склонируйте проект и настройте `.env`.
-3. Создайте окружение и запустите приложение:
+2. Clone the project and configure `.env`.
+3. Create environment and run application:
+
    ```bash
    python3.11 -m venv .venv
    . .venv/bin/activate
    python run.py
    ```
-4. Проверьте запуск:
+4. Verify launch:
+
    ```bash
    python run.py
    ```
 
-## Автозагрузка при рестарте (systemd)
+## Auto-start on reboot (systemd)
 
-Создайте файл `/etc/systemd/system/niko-gate.service`:
+Create file `/etc/systemd/system/niko-gate.service`:
 
 ```ini
 [Unit]
@@ -65,7 +72,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Активируйте сервис:
+Enable service:
 
 ```bash
 sudo systemctl daemon-reload
@@ -74,20 +81,21 @@ sudo systemctl start niko-gate
 sudo systemctl status niko-gate
 ```
 
-## Webhook режим (опционально)
+## Webhook mode (optional)
 
-1. Настройте домен и SSL (например, через nginx + Let's Encrypt).
-2. Укажите в `.env`:
+1. Configure domain and SSL (for example via nginx + Let's Encrypt).
+2. Set in `.env`:
+
    ```env
    WEBHOOK_URL=https://your-domain.tld
    WEBHOOK_PATH=/webhook
    WEBHOOK_PORT=8080
    ```
-3. Перезапустите сервис.
+3. Restart service.
 
-## Web admin (по IP)
+## Web admin (IP access)
 
-Веб-интерфейс запускается по IP на отдельном порту:
+Web interface runs on a separate port:
 
 ```env
 WEB_ADMIN_HOST=0.0.0.0
@@ -99,29 +107,33 @@ WEB_ADMIN_BLOCK_SECONDS=900
 WEB_ADMIN_SESSION_TTL=43200
 ```
 
-Откройте `http://<IP_СЕРВЕРА>:8081/admin/`.
+Open:
 
-Вход защищен логином/паролем. После 5 неверных попыток IP блокируется на 15 минут (параметры настраиваются переменными окружения).
+```
+http://<IP_SERVER>:8081/admin/
+```
 
-В разделе `/admin/data` можно скачать резервную копию базы данных и восстановить базу из ранее скачанного файла.
+Login is protected by username/password. After 5 failed attempts, IP is blocked for 15 minutes (configurable via environment variables).
 
-## Запуск через Docker (опционально)
+In `/admin/data` you can download a database backup and restore it from a previously downloaded file.
+
+## Docker run (optional)
 
 ```bash
 docker compose up -d --build
 ```
 
-## Основные команды владельца
+## Owner commands
 
-- `/admin` — панель владельца
-- Reply на сообщение пользователя — быстрый ответ
-- `/history <user_id> [limit]` — история диалога
-- `/search <текст>` — поиск по сообщениям
-- `/dialogs [status]` — список диалогов
-- `/archive <user_id>` — архивирование диалога
-- `/export <user_id>` — экспорт переписки в файл
+* `/admin` — owner panel
+* Reply to user message — quick response
+* `/history <user_id> [limit]` — chat history
+* `/search <text>` — search messages
+* `/dialogs [status]` — list dialogs
+* `/archive <user_id>` — archive dialog
+* `/export <user_id>` — export chat history
 
-## Настройка контента
+## Content configuration
 
-- Базовая/полная информация и контакты: `app/services/content.py`
-- Разделы: доступны в `/admin` → «Разделы»
+* Base/full information and contacts: `app/services/content.py`
+* Sections are available in `/admin` → "Sections"
