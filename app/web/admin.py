@@ -896,9 +896,9 @@ async def content_page(request: web.Request) -> web.Response:
     labels = {
         "start_text": "Приветствие (все роли)",
         "guest_limit_reached": "Лимит гостя (Guest)",
-        "basic_info": "Базовая информация (Guest, Approved, Premium, Owner)",
+        "basic_info": "Базовая информация (Guest, Approved)",
         "full_info": "Полная информация (Premium, Owner)",
-        "basic_contacts": "Базовые контакты (Approved, Premium, Owner)",
+        "basic_contacts": "Базовые контакты (Approved)",
         "full_contacts": "Полные контакты (Premium, Owner)",
         "music_info": "Музыка (Premium, Owner)",
     }
