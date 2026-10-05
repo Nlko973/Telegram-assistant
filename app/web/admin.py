@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import html
+import csv
+import io
 import secrets
 import tempfile
 import time
@@ -8,6 +10,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import quote
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
@@ -18,7 +21,7 @@ from aiohttp.web_request import FileField
 from app.config import Config
 from app.database.db import Database
 from app.permissions.definitions import Permission, Role
-from app.services.audit import list_recent_actions, log_action
+from app.services.audit import clear_actions, list_recent_actions, log_action
 from app.services.conversations import list_conversations, set_status, touch_conversation
 from app.services.messages import list_messages_global, list_user_messages, record_message
 from app.services.permissions import grant_permission, resolve_permissions, revoke_permission
@@ -95,6 +98,42 @@ def _client_ip(request: web.Request) -> str:
 
 def _escape(value: object) -> str:
     return html.escape(str(value)) if value is not None else ""
+
+
+def _audit_action_description(row: dict) -> str:
+    action = row.get("action") or ""
+    details = row.get("details") or ""
+    labels = {
+        "web_update_permissions": "Изменены права пользователя",
+        "web_update_user_profile": "Обновлен профиль пользователя",
+        "web_reset_guest_limit": "Сброшен лимит сообщений гостя",
+        "web_ban_user": "Пользователь заблокирован",
+        "web_unban_user": "Пользователь разблокирован",
+        "web_request_approve": "Заявка одобрена",
+        "web_request_premium": "Заявка одобрена с ролью Premium",
+        "web_request_reject": "Заявка отклонена",
+        "web_request_ban": "Заявка отклонена, пользователь заблокирован",
+        "web_delete_section": "Удален раздел",
+        "web_restore_database": "Восстановлена база данных",
+        "web_set_dialog_active": "Диалог возвращен в активные",
+        "web_set_dialog_archived": "Диалог перенесен в архив",
+    }
+    if action == "web_set_role":
+        return f"Изменена роль пользователя на {details}" if details else "Изменена роль пользователя"
+    if action == "web_send_message":
+        message_types = {
+            "text": "текстовое сообщение",
+            "photo": "фото",
+            "video": "видео",
+            "document": "файл",
+        }
+        return f"Отправлено {message_types.get(details, 'сообщение')} пользователю"
+    if action in labels:
+        label = labels[action]
+        if action in {"web_delete_section", "web_restore_database"} and details:
+            return f"{label}: {details}"
+        return label
+    return action.replace("_", " ") or "Неизвестное действие"
 
 
 SECTION_IMAGE_DIR = Path("other") / "section_images"
@@ -221,8 +260,8 @@ def _page(title: str, body: str) -> web.Response:
     main{padding:24px;max-width:1280px;width:100%;min-width:0}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
     h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px;margin-bottom:12px}
     .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}main>.card{margin-bottom:12px}.stat{font-size:26px;font-weight:700;margin-top:4px}
-    .table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);-webkit-overflow-scrolling:touch}table{border-collapse:separate;border-spacing:0;width:100%;min-width:720px;background:var(--panel)}
-    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--th-bg);font-size:12px;text-transform:uppercase;color:var(--th-text);white-space:nowrap}tr:last-child td{border-bottom:0}
+    .table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-bottom:12px;-webkit-overflow-scrolling:touch}table{border-collapse:separate;border-spacing:0;width:100%;min-width:720px;background:var(--panel)}
+    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}.table-wrap th:first-child,.table-wrap td:first-child{min-width:48px;white-space:nowrap}th{background:var(--th-bg);font-size:12px;text-transform:uppercase;color:var(--th-text);white-space:nowrap}tr:last-child td{border-bottom:0}
     input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--input-bg);color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
     button,.button{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:38px;text-align:center}button.secondary,.button.secondary{background:var(--secondary-bg);color:var(--secondary-text)}
     button.danger{background:var(--danger)} form.inline{display:inline-block;margin:2px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 14px}.toolbar>*{max-width:100%}
@@ -373,7 +412,7 @@ async def home(request: web.Request) -> web.Response:
     dialogs_count = (await db.fetchone("SELECT COUNT(*) AS count FROM conversations"))["count"]
     requests_count = (await db.fetchone("SELECT COUNT(*) AS count FROM access_requests WHERE status = ?", "pending"))["count"]
     logs = await list_recent_actions(db, limit=8)
-    rows = [(_escape(x["created_at"]), _escape(x["action"]), _escape(x.get("target_id") or "-")) for x in logs]
+    rows = [(_escape(x["created_at"]), _escape(_audit_action_description(x)), _escape(x.get("target_id") or "-")) for x in logs]
     body = (
         "<div class='top'><div><h2>Обзор</h2><div class='muted'>Управление ботом, диалогами, заявками и контентом.</div></div>"
         f"<a class='button' href='{BASE_PATH}/chat'>Открыть чат</a></div>"
@@ -1042,8 +1081,72 @@ async def data_restore(request: web.Request) -> web.Response:
 
 async def logs_page(request: web.Request) -> web.Response:
     db = await _get_db(request)
-    rows = [(_escape(row.get("created_at")), _escape(row.get("actor_id")), _escape(row.get("action")), _escape(row.get("target_id") or "-"), _escape(row.get("details") or "-")) for row in await list_recent_actions(db, limit=100)]
-    return _page("Логи", "<div class='top'><h2>Логи</h2></div>" + _table(["Когда", "Actor", "Действие", "Цель", "Детали"], rows))
+    query = request.query.get("q") or ""
+    logs = await list_recent_actions(db, limit=200, search=query or None)
+    rows = [
+        (
+            _escape(row.get("created_at")),
+            _escape(row.get("actor_id")),
+            _escape(_audit_action_description(row)),
+            _escape(row.get("target_id") or "-"),
+            _escape(row.get("details") or "-"),
+        )
+        for row in logs
+    ]
+    export_query = f"?q={quote(query)}" if query else ""
+    body = (
+        "<div class='top'><h2>Логи</h2></div>"
+        f"<form class='toolbar' method='get' action='{BASE_PATH}/logs'>"
+        f"<input style='max-width:360px' name='q' value='{_escape(query)}' placeholder='Поиск по логам'/>"
+        "<button>Найти</button>"
+        f"<a class='button secondary' href='{BASE_PATH}/logs'>Сбросить</a>"
+        f"<a class='button secondary' href='{BASE_PATH}/logs/export{export_query}'>Скачать логи</a>"
+        "</form>"
+        f"<form class='toolbar' method='post' action='{BASE_PATH}/logs/clear'>"
+        "<button class='danger' onclick=\"return confirm('Удалить все логи?')\">Очистить логи</button>"
+        "</form>"
+        + (
+            _table(["Когда", "Админ", "Событие", "Цель", "Детали"], rows)
+            if rows
+            else "<section class='card'><div class='muted'>Логи не найдены.</div></section>"
+        )
+    )
+    return _page("Логи", body)
+
+
+async def logs_export(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    query = request.query.get("q") or ""
+    logs = await list_recent_actions(db, limit=10000, search=query or None)
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["Когда", "Админ", "Событие", "Код действия", "Цель", "Детали"])
+    for row in logs:
+        writer.writerow(
+            [
+                row.get("created_at") or "",
+                row.get("actor_id") or "",
+                _audit_action_description(row),
+                row.get("action") or "",
+                row.get("target_id") or "",
+                row.get("details") or "",
+            ]
+        )
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return web.Response(
+        body=output.getvalue().encode("utf-8-sig"),
+        headers={
+            "Content-Disposition": f'attachment; filename="niko-gate-logs-{timestamp}.csv"',
+            "Cache-Control": "no-store",
+        },
+        content_type="text/csv",
+    )
+
+
+async def logs_clear(request: web.Request) -> web.Response:
+    db = await _get_db(request)
+    await clear_actions(db)
+    raise web.HTTPFound(f"{BASE_PATH}/logs")
 
 
 async def dialogs_status(request: web.Request) -> web.Response:
@@ -1119,6 +1222,8 @@ def create_admin_app(db: Database, config: Config, bot: Bot) -> web.Application:
     app.router.add_get(f"{BASE_PATH}/data/images/export", data_images_export)
     app.router.add_post(f"{BASE_PATH}/data/restore", data_restore)
     app.router.add_get(f"{BASE_PATH}/logs", logs_page)
+    app.router.add_get(f"{BASE_PATH}/logs/export", logs_export)
+    app.router.add_post(f"{BASE_PATH}/logs/clear", logs_clear)
     app.router.add_get(f"{BASE_PATH}/dialogs", chat_page)
     app.router.add_get(f"{BASE_PATH}/search", search_page)
     return app
