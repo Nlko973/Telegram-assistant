@@ -219,8 +219,8 @@ def _page(title: str, body: str) -> web.Response:
     .brand-title{flex:1}
     nav a{display:block;color:var(--nav-text);padding:10px 12px;border-radius:8px;margin:3px 0;white-space:nowrap} nav a:hover{background:var(--nav-hover);color:#fff}
     main{padding:24px;max-width:1280px;width:100%;min-width:0}.top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
-    h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px}
-    .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}.stat{font-size:26px;font-weight:700;margin-top:4px}
+    h2{font-size:24px;margin:0;line-height:1.2} h3{font-size:17px;margin:18px 0 10px}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px;margin-bottom:12px}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}main>.card{margin-bottom:12px}.stat{font-size:26px;font-weight:700;margin-top:4px}
     .table-wrap{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel);-webkit-overflow-scrolling:touch}table{border-collapse:separate;border-spacing:0;width:100%;min-width:720px;background:var(--panel)}
     th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:var(--th-bg);font-size:12px;text-transform:uppercase;color:var(--th-text);white-space:nowrap}tr:last-child td{border-bottom:0}
     input,textarea,select{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--input-bg);color:var(--text)}input[type=file]{padding:8px}textarea{min-height:110px;resize:vertical}
