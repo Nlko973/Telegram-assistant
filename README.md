@@ -1,6 +1,8 @@
 
 # Niko Gate
 
+[Русский README](README.ru.md)
+
 > 🌐 Language Notice: Bot interface and web admin panel are available in Russian (RU).
 
 Private Telegram bot for the owner, implementing roles, requests, and relay messaging.
